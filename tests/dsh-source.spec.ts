@@ -167,6 +167,8 @@ describe('reading a Session', () => {
       { type: 'user/message', seq: 4, time: 13, data: { id: 'm4', content: [{ type: 'text', text: 'repo notes' }], source: { kind: 'plugin', plugin: 'hindsight' } } },
       // A plugin may also name itself `plugin:<name>`, which is the form Hindsight writes.
       { type: 'user/message', seq: 5, time: 14, data: { id: 'm5', content: [{ type: 'text', text: 'curated pages' }], source: { kind: 'plugin:hindsight', form: 'recall' } } },
+      // A compaction summary quotes requests the ticket already carried out, so judging it can start that work twice.
+      { type: 'user/message', seq: 6, time: 15, data: { id: 'm6', content: [{ type: 'text', text: 'checkpoint: earlier turns' }], source: { kind: 'compact-checkpoint', compactionId: 'c1' } } },
     ]
     const persistence = { open: async () => ({ read: async (offset: number) => ({ events: offset === 0 ? events : [] }),
       [Symbol.asyncDispose]: async () => {} }) }
@@ -174,7 +176,7 @@ describe('reading a Session', () => {
     // Any kind not named as context stays a person's message, because a plugin that speaks for a person is one this
     // filter must not swallow.
     expect(messages.map(message => [message.id, message.from]))
-      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'injected'], ['m4', 'injected'], ['m5', 'injected']])
+      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'injected'], ['m4', 'injected'], ['m5', 'injected'], ['m6', 'injected']])
   })
 })
 

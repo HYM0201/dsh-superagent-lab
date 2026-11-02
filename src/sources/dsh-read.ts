@@ -50,9 +50,14 @@ export async function sessionMessages(persistence: SessionPersistence, sessionId
  * `dsh-mnemon` is here because that plugin writes its memory snapshot and its recall note as `user/message` events
  * with that kind, and nothing in them is a person's words: measured on one Session, four of its six Triggers were
  * Mnemon and Hindsight notes, each one spending a model call to be judged and ignored.
+ *
+ * `compact-checkpoint` is a compaction summary of earlier turns. It is the harness talking about the conversation, not
+ * a person asking for something, and it is the worst kind to mistake for a request: the summary quotes requests the
+ * ticket already carried out, so judging it can start that work a second time. Measured on this host, one checkpoint
+ * arrived as a `human`, `addressed: direct` Trigger and resumed a finished ticket.
  */
 const INJECTED_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'agent-instructions', 'model-selection',
-  'dsh-mnemon'])
+  'dsh-mnemon', 'compact-checkpoint'])
 
 /** Whether a message event's source marks it as context a plugin or the harness attached, not a person's words. */
 function injected(source: { kind: string; plugin?: unknown } | undefined): boolean {
