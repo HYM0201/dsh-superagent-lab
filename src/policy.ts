@@ -141,6 +141,17 @@ export const ExecutorConfigSchema = z.object({
   // other platform runnable instead of silently translating between `$VAR` and `$env:VAR`.
   shell: z.enum(PrepareShellSchema).default('auto'),
   blockedCommands: z.array(CommandNameSchema).default([]),
+  /**
+   * Whether every Ticket works in the root itself instead of a directory named after it.
+   *
+   * The default keeps the per-Ticket directory, which is the isolation this prototype was built around: one Ticket's
+   * files cannot collide with another's. It also makes DSH register one workspace per Ticket, and a workspace is what the
+   * sidebar lists, so a long-running deployment grows a list nobody can find the default entry in. Turning this on trades
+   * that isolation for one entry: two Tickets then share `DSH_SUPERAGENT_DIR`, so a file one writes is visible to the
+   * other and a same-named file overwrites. That trade belongs to the operator, which is why it is a setting rather than
+   * a decision made here.
+   */
+  shareDirectory: z.boolean().default(false),
 }).strict()
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
 export const SettingsSchema = z.object({

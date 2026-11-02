@@ -17,6 +17,16 @@ export interface Variable { key: string; value: string; description: Localized; 
 
 export const executionRoot = (settings: Settings, stateDir: string): string => settings.executor.directory || join(stateDir, 'work')
 
+/**
+ * The directory one Ticket works in: a directory named after it under the root, or the root itself when the deployment
+ * shares one.
+ *
+ * `name` still travels to the Ticket even when it is not used as a directory, because it labels the Ticket in prompts and
+ * in `DSH_SUPERAGENT_NAME`; only the path changes.
+ */
+export const ticketDirectory = (settings: Settings, stateDir: string, name: string): string =>
+  settings.executor.shareDirectory ? executionRoot(settings, stateDir) : join(executionRoot(settings, stateDir), name)
+
 /** Lists all declared variables grouped by owner; `enabled` is false for Sources that are currently switched off. */
 export function declaredVariables(sources: SourceRegistry, settings?: Settings): { owner: string; enabled: boolean; variables: readonly VariableSpec[] }[] {
   const on = new Set(sources.environments(settings).map(item => item.kind.kind))
