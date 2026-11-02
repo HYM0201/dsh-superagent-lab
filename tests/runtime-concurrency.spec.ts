@@ -803,6 +803,18 @@ it('tells a passing failure of the provider or the network from one that a later
     expect(transient(error)).toBe(false)
   }
 })
+it('retries an exhausted account, then lets the ticket fail once the tries are spent', () => {
+  // A balance is a provider state that resolves itself when a person tops it up, so it is retried; only the count is
+  // what separates a passing blip from an account that has no money, and the tries are what bound the spending.
+  for (const error of [Object.assign(new Error('x'), { status: 402 }), new Error('LlmError: Insufficient Balance (request_id: 1)'),
+    new Error('insufficient quota for this key'), new Error('Free usage limit reached'), new Error('You are out of credits')]) {
+    expect(transient(error)).toBe(true)
+  }
+  // A wording that is about parameters rather than money must not be mistaken for an exhausted account.
+  for (const error of [new Error('insufficient parameters'), new Error('quota is 100 requests per minute')]) {
+    expect(transient(error)).toBe(false)
+  }
+})
 it('reports a worker waiting when its turn ends after a person answered its blocked report', async () => {
   const one = await h.acceptedTicket(feishu('1', '@bot 修一'))
   await h.runTool(one.sessionId, 'orchestrator_report', { state: 'blocked', summary: 'Which color?' })

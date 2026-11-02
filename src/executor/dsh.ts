@@ -43,14 +43,24 @@ const fromPerson = (input?: TicketInput): boolean => input?.kind === 'trigger' ?
  */
 class PrepareFailed extends Error {}
 const PASSING = new RegExp(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'UND_ERR', 'socket hang up', 'fetch failed',
-  'network error', 'overloaded', 'rate limit', '\\b(?:408|429|50[0-4])\\b'].join('|'), 'i')
+  'network error', 'overloaded', 'rate limit', '\\b(?:408|429|50[0-4])\\b',
+  // An exhausted account is a passing failure too, for the three tries it takes to be sure. A provider states it in its
+  // own words, and the wording below is the set measured across the providers this host routes to. It is retried
+  // rather than treated as final because the two causes look identical and separate themselves in a minute: a balance
+  // topped up mid-round recovers, and a model that is simply out of credit keeps failing until the tries run out. There
+  // the Ticket fails as it always did — retrying forever would spend every poll on an account that has no money.
+  'insufficient balance', 'insufficient quota', 'insufficient credit', 'out of credits', 'quota exceeded',
+  'free usage limit'].join('|'), 'i')
 /**
- * True when an error represents a transient network or model-provider failure: an HTTP 408, 429, or 5xx status, or a
- * connection that was refused, reset, timed out, or could not resolve its host.
+ * True when an error represents a transient network or model-provider failure: an HTTP 408, 429, or 5xx status, an
+ * exhausted account, or a connection that was refused, reset, timed out, or could not resolve its host.
+ *
+ * A 402 is beside the other statuses rather than in `PASSING` alone because a provider that answers with the status
+ * and says nothing recognisable about a balance is still stating the same thing.
  */
 export function transient(error: unknown): boolean {
   const status = (error as { status?: unknown } | undefined)?.status
-  if (typeof status === 'number') return status === 408 || status === 429 || status >= 500
+  if (typeof status === 'number') return status === 402 || status === 408 || status === 429 || status >= 500
   const text = error instanceof Error ? `${error.name} ${error.message} ${String((error as { code?: unknown }).code ?? '')}` : String(error)
   return PASSING.test(text)
 }
@@ -210,6 +220,8 @@ export class DshExecutor implements Executor {
   private readonly slots: WorkerSlots
   /** Transient failure counts tried so far: keyed by `assignment.id` for worker turns and `launch:<assignment.id>` for launches. */
   private readonly transient = new Map<string, number>()
+  /** How many tries a key had already spent when it gave up, so the failure report can say so. */
+  private readonly attempts = new Map<string, number>()
   /** Assignment IDs currently waiting on a transient-failure backoff timer before resuming their worker turn. */
   private readonly resuming = new Set<string>()
   /**
@@ -414,13 +426,21 @@ export class DshExecutor implements Executor {
   private launchFailed(ticketId: string, assignmentId: string, error: unknown): void {
     const ticket = this.host.store.tickets.get(ticketId)
     if (!ticket || !liveTicket(ticket) || latestAssignment(ticket)?.id !== assignmentId) return
-    this.failed(ticketId, String(error))
+    this.failed(ticketId, String(error), this.attempts.get(`launch:${assignmentId}`) ?? 0)
   }
-  /** Records a `failed` report on the ticket and relays the failure to the main Session in one transaction. */
-  private failed(ticketId: string, summary: string): void {
+  /**
+   * Records a `failed` report on the ticket and relays the failure to the main Session in one transaction.
+   *
+   * `tries` is how many retries the failure already spent. It is appended rather than merged into the error text,
+   * because the provider's own words are the useful part and a person needs the count beside them, not folded in.
+   */
+  private failed(ticketId: string, summary: string, tries = 0): void {
+    // The count goes after the provider's own words so both survive: a person needs "Insufficient Balance" to know what
+    // happened and the count to know whether it is worth pressing retry.
+    const text = tries > 0 ? `${summary} (after ${tries} ${tries === 1 ? 'retry' : 'retries'})` : summary
     this.host.store.atomic(() => {
-      const updated = this.host.engine.report(ticketId, { state: 'failed', summary })
-      this.relay(resultRelay(updated, 'failed', summary))
+      const updated = this.host.engine.report(ticketId, { state: 'failed', summary: text })
+      this.relay(resultRelay(updated, 'failed', text))
     })
   }
   private relay({ id, text }: { id: string; text: string }): void { this.host.sessions.relay(id, text) }
@@ -510,7 +530,7 @@ export class DshExecutor implements Executor {
       const assignment = ticket && runningAssignment(ticket)
       if (!ticket || !assignment || !liveTicket(ticket) || this.host.closing()) return
       if (this.retries(assignment.id, error)) { this.resumeAfter(ticket.id, assignment.id, error); return }
-      void this.background(Promise.resolve().then(() => { this.failed(ticket.id, String(error)) }))
+      void this.background(Promise.resolve().then(() => { this.failed(ticket.id, String(error), this.attempts.get(assignment.id) ?? 0) }))
     }))
   }
   /** Unsubscribes from host agent events and clears any pending transient-retry timers. */
@@ -546,10 +566,16 @@ export class DshExecutor implements Executor {
   }
   /**
    * Checks whether `error` is a transient failure with retry attempts remaining under `key`, mutating `this.transient`:
-   * increments the attempt counter and returns `true` when retrying, or deletes `key` from `this.transient` and returns `false` when non-transient or out of tries.
+   * increments the attempt counter and returns `true` when retrying, or deletes `key` from `this.transient` and returns
+   * `false` when non-transient or out of tries.
+   *
+   * The tries already spent are readable afterwards through `attempts`, which the failure report needs: a person
+   * reading "Insufficient Balance" cannot tell a passing blip from an account that has no money, and the count is the
+   * difference.
    */
   private retries(key: string, error: unknown): boolean {
     const tries = this.transient.get(key) ?? 0
+    this.attempts.set(key, tries)
     if (!transient(error) || tries >= TRANSIENT_TRIES) { this.transient.delete(key); return false }
     this.transient.set(key, tries + 1)
     return true
