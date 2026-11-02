@@ -1,6 +1,7 @@
 /** Loads packaged built-in skill definitions and prompt templates from disk. */
 import { readFileSync } from 'node:fs'
-import { packagePath } from '../infra/paths.ts'
+import { resolve } from 'node:path'
+import { packageRoot, packagePath } from '../infra/paths.ts'
 /**
  * Reads a packaged text file with normalized Unix line endings.
  * @throws Naming the file when it is missing or whitespace-only, because `dsh-superagent` cannot load without it.

@@ -55,4 +55,9 @@ export const KV = {
   feishu: { chats: record<Record<string, boolean>>('feishu-chats'), history: family<string, [chat: string]>('feishu-history:'),
     topics: family<Record<string, string>, [chat: string]>('feishu-history-threads:'),
     seen: family<string[], [thread: string]>('thread-seen:'), initialized: family<boolean, [thread: string]>('thread-initialized:') },
+  /**
+   * DSH Source: the number of messages of one Session already taken in, so a reread resumes where the last round stopped.
+   * It counts every message, including the model's, because that is what the stored log is indexed by.
+   */
+  dsh: { cursor: family<number, [session: string]>('dsh-cursor:') },
 }

@@ -1,0 +1,34 @@
+# An example profile patch that enables the dsh Source, which ships disabled so an existing installation is unaffected.
+#
+# The dsh Source treats a person's messages in the Sessions it lists as requests, and writes a Ticket's acknowledgement,
+# question and result back into those Sessions. It needs no GitHub account, no repository and no agent CLI: `dsh` is the
+# Source kind itself. Apply it on top of the bundle, in a profile's cordis.patch.yml:
+#
+#   - id: dsh-superagent
+#     config:
+#       stateDir: E:\dsh\state\superagent        # an absolute path this platform accepts; `/srv/state` on POSIX
+#   - id: dsh-superagent-dsh
+#     disabled: false
+#
+# With GitHub Source off, a deployment needs no repository at all. Turn it off in the panel (Sources → GitHub) and setup
+# stops requiring one.
+#
+# Then add a Session id under Sources → DSH Session. Nothing is listened to until a person names a Session, and an empty
+# list is the default: a person's messages elsewhere are never read.
+#
+# Adding the Session is not enough. The Policy decides whose messages may originate work, per Source, and its list starts
+# empty. Until `local-user` is on it, messages in a listed Session are filtered and recorded rather than admitted, so the
+# panel shows the Session as listened with nothing arriving. In the panel: Eval → On each Source → DSH Session, add the
+# actor id `local-user`. This host names one actor because DSH cannot tell two people apart under one OS account.
+#
+# Two things to know before enabling it on a Session:
+# - A message a person writes in a listed Session becomes a candidate for Eval, the same way a GitHub Issue does. Point it
+#   at a Session you use for asking, not at one where you are working through something yourself.
+# - A reply is injected into the Session's history as a `dsh-superagent` message. It does not wake the Session's own model
+#   turn, so the Session keeps behaving as it did; the reply appears the next time that Session reads its history.
+#
+# `scripts/windows/status.ps1` reports the Source's health as `dsh` beside the others, so an operator sees whether it is
+# reading its Sessions. `GET /orchestrator/api/watchdog` reports whether an open Ticket is actually moving; its diagnoses
+# are advice and never change a Ticket's Report, Attention or state.
+- id: dsh-superagent-dsh
+  disabled: false

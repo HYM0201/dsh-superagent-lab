@@ -12,6 +12,7 @@ import { apply as applyGithub, githubKind, pollFailure, pollRound } from '../src
 import { pollThreads as pollGithubThreads } from '../src/sources/github.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { cursorAt, POLL_HORIZON_MS } from '../src/sources/poll.ts'
+import { asciiTemp, program } from './fixtures/program.ts'
 import { Store } from '../src/app/store.ts'
 import { Commands, commandError } from '../src/infra/commands.ts'
 import { HealthBoard } from '../src/infra/health.ts'
@@ -1026,38 +1027,73 @@ it('reports GitHub as failing only after the configured number of consecutive fa
   expect(githubKind.schema.parse({})).toEqual({ repository: '', cli: '', pollSeconds: 60, failuresBeforeError: 3, observeIssues: false,
     observePulls: false, observeComments: false, observeCi: false })
 })
+/** Removes a scratch directory, retrying briefly while a just-killed process still holds a handle to it. */
+function removeDirectory(path: string): void {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try { rmSync(path, { recursive: true, force: true }); return } catch { /* A handle is still open; try again. */ }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+  }
+  rmSync(path, { recursive: true, force: true })
+}
+
 describe('feishu event consumer', () => {
   let dir: string
   let controller: AbortController
   let running: Promise<unknown> | undefined
   // The fake CLI is a real process, which starts slower while the whole suite runs.
   const until = { timeout: 10_000 }
-  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'feishu-consumer-')); controller = new AbortController() })
+  beforeEach(() => {
+    // A .cmd cannot carry a non-ASCII path, so the launcher lives in an ASCII directory.
+    dir = mkdtempSync(join(asciiTemp(), 'feishu-consumer-')); controller = new AbortController()
+  })
   afterEach(async () => {
     controller.abort()
     await running
     vi.useRealTimers()
-    rmSync(dir, { recursive: true, force: true })
+    // A killed process tree releases its handles a moment after the signal on Windows, so the directory is removed with
+    // a short retry rather than failing the whole suite on a transient EPERM.
+    removeDirectory(dir)
   })
   /**
    * A bot CLI whose `event consume` behaves as `mode` says: `never` gets ready, `warn` warns once ready, `ready` stays up,
-   * and `flaky` exits after its first ready. It records each run and the PID of the latest.
+   * `flaky` exits after its first ready, `events` prints the recorded event lines, and `late` does so after a second.
+   * It records each run and its own PID.
+   *
+   * The program is a Node script, because a `#!/bin/sh` file cannot start on Windows, and the launcher beside it is what
+   * the Source spawns.
    */
   function cli(mode: 'never' | 'warn' | 'ready' | 'flaky' | 'events' | 'late'): string {
-    const path = join(dir, 'lark-bot')
-    writeFileSync(path, `#!/bin/sh
-  [ "$1" = event ] || { echo '{"ok":true,"data":{}}'; exit 0; }
-  n=$(cat '${dir}/runs' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '${dir}/runs'; echo $$ > '${dir}/pid'
-  case ${mode} in
-    never) exec sleep 60 ;;
-    warn) echo '[event] ready' >&2; echo 'WARN the connection was reset' >&2; exec sleep 60 ;;
-    ready) echo '[event] ready' >&2; exec sleep 60 ;;
-    flaky) echo '[event] ready' >&2; [ "$n" -gt 1 ] && exec sleep 60; exit 1 ;;
-    events) echo '[event] ready' >&2; cat '${dir}/events'; touch '${dir}/printed'; exec sleep 60 ;;
-    late) echo '[event] ready' >&2; sleep 1; cat '${dir}/events'; touch '${dir}/printed'; exec sleep 60 ;;
-  esac
-  `, { mode: 0o755 })
-    return path
+    const runs = join(dir, 'runs')
+    const source = `const { readFileSync, writeFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+if (args[0] !== 'event') { process.stdout.write('{"ok":true,"data":{}}'); process.exit(0) }
+let n = 1
+try { n = Number(readFileSync(${JSON.stringify(runs)}, 'utf8')) + 1 } catch {}
+writeFileSync(${JSON.stringify(runs)}, String(n))
+writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid))
+const stay = () => {
+  // A real consumer exits when its caller closes stdin, which is how the Source stops it without a signal.
+  process.stdin.on('end', () => process.exit(0))
+  process.stdin.on('close', () => process.exit(0))
+  setTimeout(() => {}, 60_000)
+  process.stdin.resume()
+}
+const mode = ${JSON.stringify(mode)}
+// Each mode ends its own control flow, so a mode never reports readiness it did not announce.
+if (mode === 'never') { stay(); return }
+if (mode === 'flaky' && n <= 1) { process.stderr.write('[event] ready\\n'); process.exit(1) }
+if (mode === 'warn') process.stderr.write('[event] ready\\nWARN the connection was reset\\n')
+else process.stderr.write('[event] ready\\n')
+const print = () => {
+  let events = ''
+  try { events = readFileSync(${JSON.stringify(join(dir, 'events'))}, 'utf8') } catch {}
+  process.stdout.write(events)
+  writeFileSync(${JSON.stringify(join(dir, 'printed'))}, '')
+}
+if (mode === 'events') print()
+if (mode === 'late') setTimeout(print, 1000)
+stay()`
+    return program(dir, 'lark-bot', source)
   }
   const runs = () => existsSync(join(dir, 'runs')) ? Number(readFileSync(join(dir, 'runs'), 'utf8')) : 0
   const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -1147,12 +1183,18 @@ describe('feishu event consumer', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { ctx, health, store } = consumerSource(cli('never'))
     running = runFeishu(ctx, controller.signal)
+    // The program records its run and its pid in that order, so waiting for both keeps this from reading a pid file
+    // the child has not written yet.
     await vi.waitFor(() => expect(runs()).toBe(1), until)
+    await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), until)
     const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
+    // The consumer registered its deadline with `setTimeout`, so advancing the clock fires it; the deadline is what
+    // reports the error, and a later `ready` report cannot follow because the run has ended.
     await vi.advanceTimersByTimeAsync(45_000)
     await vi.waitFor(() => expect(health.feishu).toMatchObject({ state: 'error',
       detail: expect.stringContaining('did not become ready within 45 seconds') }), until)
-    expect(alive(pid)).toBe(false)
+    // The stopped consumer leaves no live process behind.
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), until)
     controller.abort(); await running; store.close()
   }, 20_000)
   it('reports a warning the consumer prints as an error', async () => {
