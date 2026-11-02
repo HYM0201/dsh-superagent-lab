@@ -40,7 +40,7 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await type(field<HTMLInputElement>(zh.maxWorkers), '5')
   // An empty root uses the default directory, which the field names instead of looking set.
   expect(field<HTMLInputElement>(zh.executionDirectory).closest('.dt-field')!.querySelector('small')?.textContent).toBe('留空时用 /srv/dsh-superagent/work')
-  await type(field<HTMLInputElement>(zh.executionDirectory), '/srv/work')
+  await type(field<HTMLInputElement>(zh.executionDirectory), process.platform === 'win32' ? 'C:\\srv\\work' : '/srv/work')
   // A variable picked from the list goes where the caret is in the prepare command.
   const prepare = field<HTMLTextAreaElement>(zh.prepareCommand)
   await type(prepare, 'git worktree add ')
@@ -58,7 +58,7 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   // instead of by a refused one. The empty option is the "use the model's default" choice.
   expect([...(effort as HTMLSelectElement).options].map(option => option.value)).toEqual(['', 'high'])
   await click(zh.save)
-  expect(server.settings.executor).toEqual({ maxWorkers: 5, shell: 'auto', directory: '/srv/work',
+  expect(server.settings.executor).toEqual({ maxWorkers: 5, shell: 'auto', directory: process.platform === 'win32' ? 'C:\\srv\\work' : '/srv/work',
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
       model: 'worker-model', reasoningEffort: 'high' },
     // Carried through every save even when the form does not edit it, so a configured route survives a run of other changes.

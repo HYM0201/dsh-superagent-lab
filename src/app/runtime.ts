@@ -38,6 +38,7 @@ import { reviewSuspects } from './review-suspects.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { eventNotice, followupNotice } from './notices.ts'
+import { announcedNotices, evalNotice, type EvalNoticeHost } from './eval-notice.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
@@ -150,6 +151,9 @@ export class Runtime extends Service implements SourceHost {
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() })
       const { assessor, executor } = this
       const policy = () => settingsPolicy(store.settings(), sources)
+      // An Eval that expires past its last requeue records an unavailable Decision and queues nothing, so the person's
+      // message vanishes without a word. This says so, once, through the Channel of the Source it came from.
+      const evalNotices: EvalNoticeHost = { store, announced: announcedNotices(store), send: message => sources.send(message, commands) }
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
         outbox, prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           // Notify the main Session only about domain events it did not initiate itself.
@@ -166,6 +170,10 @@ export class Runtime extends Service implements SourceHost {
             const request = store.triggers.get(ended.origin.triggerId)?.text ?? ''
             for (const message of pullEndNotices(ended, request, setup.deployment.repository)) outbox.send(message)
           }
+          // Detached because `emit` runs inside the repository transaction: awaiting a Session write here would hold that
+          // transaction open for as long as the write takes, and a failed notice must not roll the Decision back.
+          void evalNotice(evalNotices, event)
+            .catch(error => this.log.warn('dsh-superagent could not announce an unavailable Eval: %s', String(error)))
         } })
       // Update the `evals` health entry on every pass if an evaluation failed as unavailable within the last hour.
       const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })

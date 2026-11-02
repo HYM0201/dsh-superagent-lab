@@ -53,6 +53,11 @@ export function executorLoad(store: Store, running: number): ExecutorLoad {
   const queued = (ticket: Ticket) => { const stage = ticketStage(ticket); return stage.stage === 'working' && stage.action === 'queued' }
   return { running, queued: store.tickets.open().filter(queued).length }
 }
+/* Newest Assignments the detail lists. A long-lived ticket accumulates one per retry or follow-up, and the panel polls this
+ * view every few seconds, so the payload is bounded rather than growing with the ticket's age. */
+const ASSIGNMENT_HISTORY = 10
+/* Report summaries are cut here: the list says what each dispatch concluded, and the full report belongs to its Session. */
+const SUMMARY_LENGTH = 120
 export function ticketDetail(host: ViewHost, id: string) {
   const { store } = host
   const ticket = store.tickets.get(id)
@@ -79,6 +84,13 @@ export function ticketDetail(host: ViewHost, id: string) {
     assignments: ticket.assignments.map(assignment => ({ ...assignment, ...assignment.startedAt ? { ref: workerSessionId(ticket.id) } : {},
       ...assignment.state === 'running' && assignment.report && assignment.report.state !== 'progress' && stage !== 'working'
         ? { turnEndedAt: assignment.report.at } : {} })),
+    // What the detail's history list shows, newest first: the times it ran, how it ended, and the opening of its report, with
+    // nothing that only the worker Session or the store needs.
+    assignmentHistory: ticket.assignments.slice(-ASSIGNMENT_HISTORY).reverse().map(assignment => ({ id: assignment.id,
+      state: assignment.state, ...assignment.startedAt ? { startedAt: assignment.startedAt } : {},
+      ...assignment.endedAt ? { endedAt: assignment.endedAt } : {},
+      ...assignment.report ? { report: { state: assignment.report.state,
+        summary: preview(assignment.report.summary, SUMMARY_LENGTH) } } : {} })),
     inputs: ticket.inputs.slice().reverse().map(input),
     // Threads followed for context only (e.g., related issues) grant no authority and are marked with `context: true`.
     threads: view.threadsOf(id).map(thread => ({ ...threadSummary(view, thread),

@@ -116,7 +116,11 @@ export function ExecutionSettings() {
           <h2 className="dt-block-title">{t('term.environment')}<InfoTip text={t('environmentIntro')} /></h2>
           <Field label={t('executionDirectory')} hint={t('executionDirectoryHint')} note={value.directory ? undefined
             : t('executionDirectoryDefault', { root: environment.root })}>
-            <Input className="dt-mono" value={value.directory} placeholder={t('executionDirectoryEmpty')} spellCheck={false} pattern="/.*"
+            {/* Accepts what either platform writes, because the page cannot know which host it is talking to and the
+                host is the authority: a drive or UNC root, or a leading slash. The form before this took only `/.+`,
+                which refused every Windows path before the host was ever asked. */}
+            <Input className="dt-mono" value={value.directory} placeholder={t('executionDirectoryEmpty')} spellCheck={false}
+              pattern={'[A-Za-z]:[\\\\/].*|\\\\\\\\.*|/.*'}
               onChange={event => edit({ directory: event.target.value })} />
           </Field>
           <Field label={t('prepareCommand')} hint={t('prepareCommandHint')}>

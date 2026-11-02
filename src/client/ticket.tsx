@@ -43,27 +43,29 @@ function Details({ icon, title, open = false, children }: { icon: IconName; titl
     <div className="dt-disclosure-body">{children}</div>
   </DisclosureRow>
 }
+/** The detail's dispatch history, newest first as the host serves it: when each ran, how it ended, and how its report opened. */
 function Assignments({ ticket }: { ticket: TicketPageView }) {
   const { t } = usePanel()
+  const { assignmentHistory } = ticket
+  if (!assignmentHistory.length) return <Hint>{t('assignmentHistoryEmpty')}</Hint>
   const report = (state: string) => t('assignmentReportShort', { state: valueLabel(t, 'report', state) })
-  return <ul className="dt-list">{ticket.assignments.slice().reverse().map((item, index) => <li key={item.id} className="dt-row">
-    <Dot state={item.state === 'running' ? reportDot(item.report?.state) : 'idle'} label={valueLabel(t, 'assignment', item.state)} />
-    <div className="dt-row-main">
-      <div className="dt-row-title">{t('assignmentNumber', { number: ticket.assignments.length - index })}</div>
-      <div className="dt-row-meta">
-        {/* A running Assignment whose worker reported a non-progress state has ended its turn; show that report as its tag and end its span there. */}
-        {item.turnEndedAt && item.report ? <Tag tone="neutral">{report(item.report.state)}</Tag> : <Tag tone={item.state === 'running'
-          ? 'info'
-          : 'neutral'}>{valueLabel(t, 'assignment', item.state)}</Tag>}
-        {item.state !== 'running' && item.report && <span>{report(item.report.state)}</span>}
-        <span>{t('assignmentSpan', { from: when(item.startedAt ?? item.createdAt, t('lang')), to: when(item.endedAt ?? item.turnEndedAt,
-          t('lang')) || t('now') })}</span>
-        {item.endedReason && <span>{reasonLabel(t, item.endedReason)}</span>}
+  return <>
+    {ticket.assignments.length > assignmentHistory.length && <Hint>{t('assignmentHistoryTruncated',
+      { total: String(ticket.assignments.length), count: String(assignmentHistory.length) })}</Hint>}
+    <ul className="dt-list">{assignmentHistory.map(item => <li key={item.id} className="dt-row">
+      <Dot state={item.state === 'running' ? reportDot(item.report?.state) : 'idle'} label={valueLabel(t, 'assignment', item.state)} />
+      <div className="dt-row-main">
+        <div className="dt-row-meta">
+          <Tag tone={item.state === 'running' ? 'info' : 'neutral'}>{valueLabel(t, 'assignment', item.state)}</Tag>
+          {item.report && <Tag tone="neutral">{report(item.report.state)}</Tag>}
+          {/* A pending Assignment has no start time, so it shows only its state. */}
+          {item.startedAt && <span>{t('assignmentSpan', { from: when(item.startedAt, t('lang')), to: when(item.endedAt,
+            t('lang')) || t('now') })}</span>}
+        </div>
+        {item.report?.summary && <div className="dt-row-summary">{item.report.summary}</div>}
       </div>
-    </div>
-    {item.ref && item.ref !== ticket.sessionId && <div className="dt-row-actions"><SessionButton variant="outline"
-      sessionId={item.ref} /></div>}
-  </li>)}</ul>
+    </li>)}</ul>
+  </>
 }
 function MandateDetails({ ticket, actor }: { ticket: TicketPageView; actor: string }) {
   const { t, navigate } = usePanel()
@@ -163,9 +165,9 @@ export function TicketPage({ id }: { id: string }) {
         context={thread.context} />)}</ul>
     </Section>}
     <div className="dt-details">
-      {/* A single Assignment adds nothing beyond the status line; list Assignments only once work has been resumed or handed over. */}
-      {data.assignments.length > 1 && <Details icon="queue" title={`${t('term.assignment')} · ${data.assignments.length}`} open><Assignments
-        ticket={data} /></Details>}
+      {/* Always shown: a ticket's dispatch history answers how often it ran and how each run ended, and reads as empty rather than absent. */}
+      <Details icon="queue" title={data.assignments.length ? `${t('assignmentHistory')} · ${data.assignments.length}`
+        : t('assignmentHistory')} open><Assignments ticket={data} /></Details>
       {data.environment.length > 0 && <Details icon="settings" title={t('term.environment')}>
         <table className="dt-table"><tbody>{data.environment.map(variable => <tr key={variable.key} title={localized(t,
           variable.description)}>

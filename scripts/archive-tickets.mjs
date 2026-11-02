@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+/**
+ * Move the directories of long-finished Tickets out of the execution root and into `<root>\_archive\<name>`.
+ *
+ * The orchestrator database says which Tickets are done and where their Executor worked; the filesystem only says
+ * whether a move is still possible. Opening the database read-only keeps the sweep from touching live Ticket state,
+ * and keeping every per-Ticket problem (directory gone, archive name taken, rename refused) local means one stuck
+ * directory cannot block the rest of the sweep. Nothing is ever deleted: a Ticket whose directory is already missing
+ * is reported as skipped and left for a person.
+ *
+ * Usage: node scripts/archive-tickets.mjs [--dry-run] [--days <n>] [--root <dir>]
+ *
+ *   --dry-run    Print the moves without creating `_archive` or renaming anything.
+ *   --days <n>   Archive Tickets ended more than n whole days ago (default 3).
+ *   --root <dir> Execution root to archive under (default E:\dsh\state\superagent\work).
+ *
+ * `scanned` counts ended Tickets older than the cutoff, so moved + skipped === scanned. In a dry run `moved`
+ * counts the moves that would happen.
+ *
+ * Exit codes: 0 the sweep finished (skips included), 1 bad usage, 2 the database could not be opened or read.
+ */
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+const DATABASE = 'E:\\dsh\\state\\superagent\\orchestrator.sqlite'
+const WORK_ROOT = 'E:\\dsh\\state\\superagent\\work'
+const ARCHIVE = '_archive'
+const RETENTION_DAYS = 3
+const DAY = 86_400_000
+const USAGE = 'usage: node scripts/archive-tickets.mjs [--dry-run] [--days <n>] [--root <dir>]'
+
+class UsageError extends Error {}
+class FatalError extends Error {}
+
+const reason = (error) => (error instanceof Error ? error.message : String(error))
+
+function parseArgs(argv) {
+  const parsed = { dryRun: false, days: RETENTION_DAYS, root: resolve(WORK_ROOT), help: false }
+  for (let i = 0; i < argv.length; i += 1) {
+    const text = argv[i]
+    const equals = text.indexOf('=')
+    const flag = equals === -1 ? text : text.slice(0, equals)
+    const inline = equals === -1 ? undefined : text.slice(equals + 1)
+    const value = () => {
+      const raw = inline ?? argv[(i += 1)]
+      if (raw === undefined || raw === '') throw new UsageError(`${flag} needs a value`)
+      return raw
+    }
+    switch (flag) {
+      case '--dry-run':
+        parsed.dryRun = true
+        break
+      case '--days': {
+        const raw = value()
+        const days = Number(raw)
+        // A fraction or a negative would silently archive the wrong set, so reject it instead of rounding.
+        if (!Number.isInteger(days) || days < 0) throw new UsageError(`--days must be a whole number, got ${raw}`)
+        parsed.days = days
+        break
+      }
+      case '--root':
+        parsed.root = resolve(value())
+        break
+      case '--help':
+      case '-h':
+        parsed.help = true
+        break
+      default:
+        throw new UsageError(`unknown option ${text}`)
+    }
+  }
+  return parsed
+}
+
+/**
+ * Ended Tickets older than `cutoff`, oldest first so a run interrupted halfway leaves a stable prefix archived.
+ * JSON is parsed here rather than with json_extract so a single damaged row is skipped instead of failing the query.
+ */
+function endedTickets(cutoff) {
+  let db
+  try {
+    db = new DatabaseSync(DATABASE, { readOnly: true })
+    const found = []
+    for (const row of db.prepare('SELECT id, value FROM ticket').all()) {
+      let ticket
+      try {
+        ticket = JSON.parse(row.value)
+      } catch {
+        continue
+      }
+      const endedAt = Date.parse(ticket?.ended?.at ?? '')
+      if (Number.isNaN(endedAt) || endedAt >= cutoff) continue
+      found.push({ id: row.id, endedAt, directory: ticket?.execution?.directory })
+    }
+    return found.sort((a, b) => a.endedAt - b.endedAt || a.id.localeCompare(b.id))
+  } catch (error) {
+    throw new FatalError(`cannot read ${DATABASE}: ${reason(error)}`)
+  } finally {
+    db?.close()
+  }
+}
+
+/** Strict descendant test: the parent itself does not count, because a Ticket directory is never the root. */
+function within(parent, child) {
+  const rel = relative(parent, child)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+
+/** A Ticket directory can vanish between the database read and the move; that is a skip, not a crash. */
+function directoryState(path) {
+  try {
+    return statSync(path).isDirectory() ? 'directory' : 'file'
+  } catch {
+    return 'missing'
+  }
+}
+
+/**
+ * Where a Ticket directory should go, or why it cannot go there.
+ * The containment check keeps a bad or stale `execution.directory` from renaming something unrelated to the root.
+ */
+function destination(root, directory) {
+  if (typeof directory !== 'string' || directory === '') return { problem: 'no directory recorded' }
+  if (!isAbsolute(directory)) return { problem: 'directory is not absolute' }
+  const source = resolve(directory)
+  if (!within(root, source)) return { problem: 'directory is outside the execution root' }
+  const archive = join(root, ARCHIVE)
+  if (source === archive || within(archive, source)) return { problem: 'already archived' }
+  return { source, target: join(archive, basename(source)) }
+}
+
+function run({ dryRun, days, root }) {
+  const cutoff = Date.now() - days * DAY
+  const archive = join(root, ARCHIVE)
+  const tickets = endedTickets(cutoff)
+  // Dry runs must not create `_archive`, so a planned target is remembered here instead of on disk.
+  const planned = new Set()
+  let moved = 0
+  let skipped = 0
+  const skip = (label, problem) => {
+    skipped += 1
+    console.log(`skip ${label} (${problem})`)
+  }
+
+  for (const ticket of tickets) {
+    const plan = destination(root, ticket.directory)
+    const label = plan.source ?? ticket.directory ?? `ticket ${ticket.id}`
+    if (plan.problem) {
+      skip(label, plan.problem)
+      continue
+    }
+    const state = directoryState(plan.source)
+    if (state !== 'directory') {
+      skip(plan.source, state === 'missing' ? 'directory missing' : 'not a directory')
+      continue
+    }
+    if (existsSync(plan.target) || planned.has(plan.target)) {
+      skip(plan.source, 'target exists')
+      continue
+    }
+    planned.add(plan.target)
+    if (!dryRun) {
+      try {
+        mkdirSync(archive, { recursive: true })
+        // Rename, never copy: the archive is on the same volume and a partial copy would be worse than a skip.
+        renameSync(plan.source, plan.target)
+      } catch (error) {
+        skip(plan.source, `rename failed: ${reason(error)}`)
+        continue
+      }
+    }
+    console.log(`move ${plan.source} -> ${plan.target}`)
+    moved += 1
+  }
+  console.log(`scanned=${tickets.length} moved=${moved} skipped=${skipped}`)
+}
+
+try {
+  const options = parseArgs(process.argv.slice(2))
+  if (options.help) {
+    console.log(USAGE)
+    process.exit(0)
+  }
+  run(options)
+} catch (error) {
+  console.error(`archive-tickets: ${reason(error)}`)
+  if (error instanceof UsageError) {
+    console.error(USAGE)
+    process.exit(1)
+  }
+  process.exit(2)
+}
