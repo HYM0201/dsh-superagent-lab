@@ -35,7 +35,7 @@ class FatalError extends Error {}
 
 const reason = (error) => (error instanceof Error ? error.message : String(error))
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const parsed = { dryRun: false, days: RETENTION_DAYS, root: resolve(WORK_ROOT), help: false }
   for (let i = 0; i < argv.length; i += 1) {
     const text = argv[i]
@@ -82,7 +82,7 @@ function parseArgs(argv) {
  * Ended Tickets older than `cutoff`, oldest first so a run interrupted halfway leaves a stable prefix archived.
  * JSON is parsed here rather than with json_extract so a single damaged row is skipped instead of failing the query.
  */
-function endedTickets(cutoff, database) {
+export function endedTickets(cutoff, database) {
   let db
   try {
     db = new DatabaseSync(database, { readOnly: true })
@@ -107,13 +107,13 @@ function endedTickets(cutoff, database) {
 }
 
 /** Strict descendant test: the parent itself does not count, because a Ticket directory is never the root. */
-function within(parent, child) {
+export function within(parent, child) {
   const rel = relative(parent, child)
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
 /** A Ticket directory can vanish between the database read and the move; that is a skip, not a crash. */
-function directoryState(path) {
+export function directoryState(path) {
   try {
     return statSync(path).isDirectory() ? 'directory' : 'file'
   } catch {
@@ -125,7 +125,7 @@ function directoryState(path) {
  * Where a Ticket directory should go, or why it cannot go there.
  * The containment check keeps a bad or stale `execution.directory` from renaming something unrelated to the root.
  */
-function destination(root, directory, id) {
+export function destination(root, directory, id) {
   if (typeof directory !== 'string' || directory === '') return { problem: 'no directory recorded' }
   if (!isAbsolute(directory)) return { problem: 'directory is not absolute' }
   const source = resolve(directory)
@@ -138,7 +138,7 @@ function destination(root, directory, id) {
   return { source, target, alternate: join(archive, `${basename(source)}-${String(id ?? '').slice(0, 8)}`) }
 }
 
-function run({ dryRun, days, root, database }) {
+export function run({ dryRun, days, root, database }) {
   const cutoff = Date.now() - days * DAY
   const archive = join(root, ARCHIVE)
   const tickets = endedTickets(cutoff, database ?? DATABASE)
@@ -187,18 +187,22 @@ function run({ dryRun, days, root, database }) {
 
   }
 
-try {
-  const options = parseArgs(process.argv.slice(2))
-  if (options.help) {
-    console.log(USAGE)
-    process.exit(0)
+
+// Only when invoked directly: importing this for a test must not touch the archive.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname.slice(1))) {
+  try {
+    const options = parseArgs(process.argv.slice(2))
+    if (options.help) {
+      console.log(USAGE)
+      process.exit(0)
+    }
+    run(options)
+  } catch (error) {
+    console.error(`archive-tickets: ${reason(error)}`)
+    if (error instanceof UsageError) {
+      console.error(USAGE)
+      process.exit(1)
+    }
+    process.exit(2)
   }
-  run(options)
-} catch (error) {
-  console.error(`archive-tickets: ${reason(error)}`)
-  if (error instanceof UsageError) {
-    console.error(USAGE)
-    process.exit(1)
-  }
-  process.exit(2)
 }

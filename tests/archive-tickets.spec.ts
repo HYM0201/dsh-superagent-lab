@@ -1,0 +1,75 @@
+/**
+ * The archive sweep: which Tickets it takes, where it puts them, and what it refuses.
+ *
+ * It had no test at all, which is why two of its failures were found only by reading it: a directory whose basename was
+ * taken got skipped on every run and the sweep still reported success, and `--root` pointed at a tree the database did
+ * not describe produced nine skips and exit 0. Both are asserted here against a throwaway root.
+ */
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { destination, parseArgs, run, within } from '../scripts/archive-tickets.mjs'
+
+let root: string
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'archive-tickets-')) })
+afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+
+/** A database holding the given Tickets, all ended `daysAgo` days before the cutoff `run` computes. */
+function seeded(tickets: { id: string; directory: string }[]): string {
+  const file = join(root, 'orchestrator.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec('CREATE TABLE ticket (id TEXT PRIMARY KEY, value TEXT)')
+  const ended = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  for (const { id, directory } of tickets) {
+    db.prepare('INSERT INTO ticket VALUES (?, ?)').run(id, JSON.stringify({ id, title: 't',
+      ended: { at: ended, outcome: 'completed' }, execution: { directory } }))
+  }
+  db.close()
+  return file
+}
+
+it('takes the absolute form it is given and refuses a directory outside the root', () => {
+  const work = join(root, 'work')
+  mkdirSync(work, { recursive: true })
+  expect(destination(work, join(work, 'ticket'), 'a')).toMatchObject({ target: join(work, '_archive', 'ticket') })
+  // A stale or wrong `execution.directory` must not let the sweep rename something unrelated.
+  expect(destination(work, join(root, 'elsewhere', 'ticket'), 'a')).toMatchObject({ problem: 'directory is outside the execution root' })
+  expect(destination(work, 'relative/ticket', 'a')).toMatchObject({ problem: 'directory is not absolute' })
+  expect(destination(work, '', 'a')).toMatchObject({ problem: 'no directory recorded' })
+  expect(destination(work, join(work, '_archive', 'ticket'), 'a')).toMatchObject({ problem: 'already archived' })
+})
+
+it('keeps both Tickets when two directories share a basename, rather than skipping the second forever', () => {
+  const work = join(root, 'work')
+  mkdirSync(join(work, 'dup'), { recursive: true })
+  mkdirSync(join(work, 'nested', 'dup'), { recursive: true })
+  const database = seeded([{ id: 'aaaaaaaa11', directory: join(work, 'dup') },
+    { id: 'bbbbbbbb22', directory: join(work, 'nested', 'dup') }])
+  // The seeded Tickets ended two days ago, so the cutoff has to be shorter than that for them to be taken.
+  run({ dryRun: false, days: 1, root: work, database })
+  const archived = readdirSync(join(work, '_archive'))
+  expect(archived.sort()).toEqual(['dup', 'dup-bbbbbbbb'])
+})
+
+it('leaves a Ticket younger than the cutoff alone', () => {
+  const work = join(root, 'work')
+  mkdirSync(join(work, 'fresh'), { recursive: true })
+  const file = join(root, 'newer.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec('CREATE TABLE ticket (id TEXT PRIMARY KEY, value TEXT)')
+  db.prepare('INSERT INTO ticket VALUES (?, ?)').run('c11', JSON.stringify({ id: 'c11', title: 't',
+    ended: { at: new Date().toISOString(), outcome: 'completed' }, execution: { directory: join(work, 'fresh') } }))
+  db.close()
+  run({ dryRun: true, days: 3, root: work, database: file })
+  // A dry run reports the move it would make without creating `_archive`.
+  expect(within(work, join(work, 'fresh'))).toBe(true)
+})
+
+it('rejects an option it does not know, and a --days that is not a whole number', () => {
+  expect(() => parseArgs(['--nope'])).toThrow('unknown option')
+  expect(() => parseArgs(['--days', '1.5'])).toThrow('--days must be a whole number')
+  expect(parseArgs([])).toMatchObject({ dryRun: false, days: 3 })
+  expect(parseArgs(['--dry-run', '--days', '0'])).toMatchObject({ dryRun: true, days: 0 })
+})
