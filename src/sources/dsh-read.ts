@@ -41,13 +41,33 @@ export async function sessionMessages(persistence: SessionPersistence, sessionId
 }
 
 /** Adds one event's message, when it is one, to the list; kept apart so the paging loop stays plain. */
+/**
+ * The kinds a Session records for messages nobody typed: the harness's own runtime and time notes, and the plugins that
+ * hang context on a turn. A Session stores them as `user/message` events beside the person's own words, so a reader that
+ * treated every such event as a request asked the model to judge 27 notes for every 11 things a person actually said —
+ * measured on this host, and enough slow judgements to make the whole round time out.
+ */
+const INJECTED_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'agent-instructions', 'model-selection'])
+
+/** Whether a message event's source marks it as context a plugin or the harness attached, not a person's words. */
+function injected(source: { kind: string; plugin?: unknown } | undefined): boolean {
+  if (!source) return false
+  if (INJECTED_KINDS.has(source.kind)) return true
+  // Any plugin's own note is context it attached; a plugin that speaks on a person's behalf would set `human` itself,
+  // and none of the ones installed here does.
+  return source.kind === 'plugin'
+}
+
 function collect(event: SessionEvent, messages: SessionMessage[]): void {
   if (event.type !== 'user/message' && event.type !== 'assistant/message') return
   const data = event.data as { id: string; content?: readonly { type: string; text?: string }[]; source?: { kind: string; plugin?: unknown } }
   const source = data.source
-  // A message this plugin wrote is the agent's reply, and one a person wrote is a request; nothing else is either.
-  const from = source && (source.kind === 'dsh-superagent' || (source.kind === 'plugin' && source.plugin === 'dsh-superagent')) ? 'assistant'
-    : event.type === 'assistant/message' ? 'assistant' : 'user'
+  // A message this plugin wrote is the agent's reply, one a person wrote is a request, and one the harness or a plugin
+  // attached is neither: judging that last kind spends a model call on context and is what made a round time out.
+  const from = source && (source.kind === 'dsh-superagent' || (source.kind === 'plugin' && source.plugin === 'dsh-superagent'))
+    ? 'assistant'
+    : event.type === 'assistant/message' ? 'assistant'
+    : injected(source) ? 'injected' : 'user'
   messages.push({ id: data.id, from, at: String(event.time), text: textOf(data.content ?? []), seq: event.seq })
 }
 

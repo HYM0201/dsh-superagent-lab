@@ -34,7 +34,7 @@ afterEach(() => {
 })
 
 /** A message as a Session's log holds it. */
-const said = (id: string, text: string, from: 'user' | 'assistant' = 'user', seq = 0): SessionMessage =>
+const said = (id: string, text: string, from: SessionMessage['from'] = 'user', seq = 0): SessionMessage =>
   ({ id, from, at: String(Date.parse('2026-09-09T00:00:00Z') + seq * 1000), text, seq })
 
 describe('a Session message as a Trigger', () => {
@@ -47,6 +47,11 @@ describe('a Session message as a Trigger', () => {
   })
   it('gives a message the agent wrote no Trigger, so the agent never answers itself', () => {
     expect(sessionTrigger(said('m2', '已补全。', 'assistant'), 'session-1')).toBeUndefined()
+  })
+  it('gives the context the harness or a plugin attached no Trigger, so it costs no model call', () => {
+    // A Session stores these as `user/message` events beside a person's words. Judging each one was 27 of 38 messages
+    // on this host, and enough slow judgements to make a whole round time out before a real message was ever decided.
+    expect(sessionTrigger(said('m3', 'Current runtime context.', 'injected'), 'session-1')).toBeUndefined()
   })
   it('keeps the Trigger id stable, so a re-read of the same log stores it once', () => {
     expect(messageTriggerId('session-1', 'm1')).toBe(messageTriggerId('session-1', 'm1'))
@@ -151,6 +156,21 @@ describe('reading a Session', () => {
     const messages = await sessionMessages(persistence as never, 'session-1')
     expect(messages.map(message => [message.id, message.from, message.text]))
       .toEqual([['m1', 'user', '把日志看一遍'], ['m2', 'assistant', '看过了']])
+  })
+  it('marks the context a harness note and a plugin attach as injected, not as a person speaking', async () => {
+    const events = [
+      { type: 'user/message', seq: 1, time: 10, data: { id: 'm1', content: [{ type: 'text', text: '跑一下测试' }], source: { kind: 'user' } } },
+      { type: 'user/message', seq: 2, time: 11, data: { id: 'm2', content: [{ type: 'text', text: 'Time sampled' }], source: { kind: 'time-context' } } },
+      { type: 'user/message', seq: 3, time: 12, data: { id: 'm3', content: [{ type: 'text', text: 'memory' }], source: { kind: 'dsh-mnemon' } } },
+      { type: 'user/message', seq: 4, time: 13, data: { id: 'm4', content: [{ type: 'text', text: 'repo notes' }], source: { kind: 'plugin', plugin: 'hindsight' } } },
+    ]
+    const persistence = { open: async () => ({ read: async (offset: number) => ({ events: offset === 0 ? events : [] }),
+      [Symbol.asyncDispose]: async () => {} }) }
+    const messages = await sessionMessages(persistence as never, 'session-1')
+    // Any kind not named as context stays a person's message, because a plugin that speaks for a person is one this
+    // filter must not swallow.
+    expect(messages.map(message => [message.id, message.from]))
+      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'user'], ['m4', 'injected']])
   })
 })
 

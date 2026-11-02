@@ -19,8 +19,11 @@ export const LOCAL_USER = 'local-user'
 export interface SessionMessage {
   /** The message's own id, which makes a Trigger id stable across a restart. */
   id: string
-  /** Who wrote it: the person at this host, or the Session's own model answering. */
-  from: 'user' | 'assistant'
+  /**
+   * Who wrote it: the person at this host, the Session's own model answering, or a plugin and the harness attaching
+   * context. `injected` is kept as its own case rather than treated as a person's words, and it produces no Trigger.
+   */
+  from: 'user' | 'assistant' | 'injected'
   /** When it was written, as the Session recorded it. */
   at: string
   /** The text the message holds, without attachments. */
