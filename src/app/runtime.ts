@@ -17,6 +17,7 @@ import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, ty
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
+import { fileLog, type FileLog, type HostLogger } from '../infra/log-file.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
 import type { SetupProblem } from '../setup.ts'
@@ -88,6 +89,11 @@ export class Runtime extends Service implements SourceHost {
   private closingFlag = false
   private stopping?: Promise<void>
   private readonly sourceDeps: SourceContextDeps
+  /**
+   * Where this deployment writes its own warnings and failures, in addition to the host logger. Readable to the entry
+   * point, which records the line that tells a person which run a later failure belongs to.
+   */
+  readonly log: FileLog
   private readonly toolHost: MainToolsHost & ExecutorToolsHost
   /** Non-zero while a main-Session tool is executing an Engine command, suppressing self-triggered domain event notices. */
   private quiet = 0
@@ -96,12 +102,15 @@ export class Runtime extends Service implements SourceHost {
     const runtime = this
     // Lock the state directory before opening the database so another process cannot migrate or write concurrently.
     mkdirSync(machine.stateDir, { recursive: true, mode: 0o700 })
+    // Warnings go to a file beside the database as well as to the host logger, because the desktop host's output is not
+    // reachable: a failure raised from this plugin left no file anywhere to read.
+    this.log = fileLog(machine.stateDir, ctx.logger as HostLogger)
     const compromised = (error: Error) => { this.runtimeHealth.set({ state: 'error', detail: error.message }); this.stopped.abort() }
     const release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
     this.releaseLock = async () => { release() }
     let opened: Store | undefined
     try {
-      const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
+      const report = (error: unknown) => { this.log.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
       const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart })
       const deployed = () => setup.configured()
@@ -236,7 +245,7 @@ export class Runtime extends Service implements SourceHost {
   async readModelCatalog(): Promise<void> {
     try { this.modelCatalog = await this.ctx.sessionController.modelCatalog() } catch (error) {
       // A catalog that cannot be read leaves every named model unverifiable, which is what modelsWatch reports.
-      this.ctx.logger.warn('dsh-superagent cannot read the model catalog: %s', String(error))
+      this.log.warn('dsh-superagent cannot read the model catalog: %s', String(error))
     }
   }
   private httpHost(): HttpHost {
@@ -350,7 +359,7 @@ export class Runtime extends Service implements SourceHost {
       // Close the database before releasing the directory lock so another process cannot open the database mid-write; a compromised lock may already be released.
       this.setup.restore()
       try { this.store.close() } finally {
-        const unreleased = (error: unknown) => { this.ctx.logger.warn('dsh-superagent could not release its state directory lock: %s',
+        const unreleased = (error: unknown) => { this.log.warn('dsh-superagent could not release its state directory lock: %s',
           String(error)) }
         await this.releaseLock?.().catch(unreleased)
       }

@@ -358,6 +358,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/infra/windows-shim.ts` | The batch bodies of the Windows worker shims: `forwardingBody` removes the shim's own directory from `PATH` before running the real CLI, reading its own directory from `%~dp0` because `cmd` reads a batch file in the console code page rather than as UTF-8; `refusalFor` prints a message on stderr and exits 1; `batchName` names the file. POSIX keeps its `#!/bin/sh` shim |
 | `src/infra/prepare.ts` | `prepareArgv` runs a configured `executor.prepare` command: `sh -c` on POSIX and PowerShell (`pwsh`, else `powershell`) with `-Command` on Windows, unless `executor.shell` names one. A command written for the other platform is not translated. `powershellOnPath` names a missing PowerShell instead of failing with ENOENT |
 | `src/infra/environment.ts` | The agent's process environment: command shims, the git configuration and credential helper, `runAsWorker`, and the checks of the environment and of a Ticket's directory |
+| `src/infra/log-file.ts` | `FileLog`, where a deployment records its own warnings and failures: the desktop host's output is not reachable, so a raised failure left no file anywhere to read; info stays out of the file so a per-tick line cannot bury the one worth reading |
 | `src/infra/paths.ts` | The package's root, where packaged files are |
 | `src/infra/text.ts` | Word counts and the chat message limit, `fill` and `sameName` |
 | `src/infra/health.ts` | The `HealthBoard`, every part's health entry, each claimed by its one writer |
@@ -449,6 +450,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/cards.spec.ts` | The rules the built-in text must state, file by file |
 | `tests/model-surface.spec.ts` | Everything models read: tools, prompts, skills and inputs, checked against the tool schemas, the execution environment and the glossary, within a size budget per role |
 | `tests/deployment.spec.ts`, `tests/environment.spec.ts`, `tests/index.spec.ts` | The plugin configuration and setup, the agent's process environment, the plugin entry |
+| `tests/log-file.spec.ts` | The file log: what it keeps and what it refuses to write, the printf the plugin already uses, whole lines in order under concurrent writes, reopening a file a person deleted, and a write that cannot land not becoming a second failure |
 | `tests/process.spec.ts`, `tests/prepare.spec.ts` | The platform process adaptation, and the interpreter a `prepare` command runs under |
 | `tests/argv-roundtrip.spec.ts` | What a batch file actually receives: every argument shape is run through the real spawn path and its argv compared, which is what showed `%` and `!` survive while a line break does not |
 | `tests/service-windows.spec.ts` | The Windows service script: the four status codes, the manual-stop marker, and an unreachable management API |

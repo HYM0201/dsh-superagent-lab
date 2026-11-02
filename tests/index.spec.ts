@@ -10,6 +10,9 @@ import { isWindows } from '../src/infra/process.ts'
 const runtimes = vi.hoisted(() => [] as { machine: Machine; restart: () => void }[])
 vi.mock('../src/app/runtime.ts', () => ({ Runtime: class {
   ready = Promise.resolve()
+  // The entry point records its startup line through the deployment's own file log, so the stub carries one; what it
+  // writes is covered by the log-file spec, and this spec is about the machine and the restart callback.
+  readonly log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   constructor(_ctx: unknown, readonly machine: Machine, readonly restart: () => void) { runtimes.push(this) }
   configured() { return true }
   async stop() {}
