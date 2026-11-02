@@ -59,7 +59,7 @@ export interface HttpHost {
   /** The last model check, kept as the state route needs it synchronously; see `model-watch.ts`. */
   modelsWatch(settings: SettingsShape): ModelWatch
   /** The progress diagnoses worth a person's attention, which the watchdog route serves. */
-  watchdogView(): WatchdogView
+  watchdogView(query: { review: '0' | '1' }): WatchdogView | Promise<WatchdogView>
 }
 /**
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
@@ -131,6 +131,15 @@ export interface WatchdogView {
   readonly checkedAt: string
   readonly entries: readonly ProgressEntry[]
   readonly windows: { activityMs: number; evidenceMs: number }
+  /**
+   * Set when the caller asked for a model review, which is the only case that spends a provider call.
+   *
+   * Absent means the entries are the timestamp diagnosis alone, which is what a cheap poll should read. `unreviewed`
+   * counts the entries the review left alone — a failed call, an empty window, or a Ticket that ended meanwhile — so a
+   * reader can tell "the model agreed" from "the model could not say".
+   */
+  readonly review?: { readonly verdicts: readonly { ticketId: string; verdict: string; unusable?: string }[]
+    readonly unreviewed: number }
 }
 /** Builds a ticket's detail view; `environment` is empty while waiting for setup because it requires the resolved deployment. */
 function ticketPage(runtime: HttpHost, id: string) {
@@ -158,6 +167,8 @@ type Routes = { [K in keyof Api]: (input: Input<K>) => ApiResponse<K> | Promise<
 const offset = z.coerce.number().int().nonnegative().catch(0)
 const limit = (fallback: number, max: number) => z.coerce.number().int().positive().catch(fallback).transform(value => Math.min(max, value))
 const TicketsQuery = z.object({ state: z.enum(TICKET_FILTERS).catch('open'), offset, limit: limit(20, 1000) })
+/** eview=1 spends one model call per suspect Ticket; the default is the free timestamp diagnosis. */
+const WatchdogQuery = z.object({ review: z.enum(['0', '1']).catch('0').default('0') })
 const ThreadsQuery = z.object({ filter: z.enum(THREAD_FILTERS).catch('subscribed'), offset, limit: limit(20, 1000) })
 const ThreadQuery = z.object({ limit: limit(50, 100), before: z.string().optional(), around: z.string().optional() })
 const DecisionsQuery = z.object({ kind: z.string().default(''), window: z.literal('24h').optional().catch(undefined), offset,
@@ -225,7 +236,7 @@ function routes(runtime: HttpHost): Routes {
     'POST setup/check': () => { runtime.checkSetup(); return { restarting: true } },
     'GET models': () => runtime.models(),
     // Read-only: diagnoses are advice, and this route cannot change a Ticket's Report, Attention or state.
-    'GET watchdog': () => runtime.watchdogView(),
+    'GET watchdog': ({ query }) => runtime.watchdogView(WatchdogQuery.parse(query ?? {})),
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))

@@ -30,6 +30,9 @@ import { TextCache } from './cache.ts'
 import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
 import { registerHttp, type HttpHost, type WatchdogView } from './http.ts'
+import { namedModels } from './model-watch.ts'
+import { reviewModelFn, reviewRoute } from './review-model.ts'
+import { reviewSuspects } from './review-suspects.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { eventNotice, followupNotice } from './notices.ts'
@@ -252,13 +255,25 @@ export class Runtime extends Service implements SourceHost {
    * Assignment past the queue window be called a stuck launch rather than ordinary waiting. The Session lookup asks the
    * host for the worker Session, so an Assignment that names one the host does not hold is reported instead of assumed
    * alive.
+   *
+   * `review: '1'` spends one narrow model call per suspect Ticket, which is why it is opt-in: a poll loop reads the
+   * timestamp diagnosis for free, and a person who wants a verdict asks for the review. A deployment that named no
+   * eval model cannot review, so the entries come back as they were and `review.unreviewed` says why.
    */
-  watchdogView(): WatchdogView {
+  async watchdogView(query: { review: '0' | '1' } = { review: '0' }): Promise<WatchdogView> {
     const settings = this.store.settings()
     const checkedAt = now()
     const entries = diagnoseAll({ tickets: this.store.tickets.open(), settings, now: Date.parse(checkedAt), slotFree: this.executor.activeCount() < settings.executor.maxWorkers,
       sessionExists: sessionId => this.ctx.agents.get(sessionId as never) ? true : undefined })
-    return { checkedAt, entries, windows: { activityMs: DEFAULT_WINDOWS.activityMs, evidenceMs: DEFAULT_WINDOWS.evidenceMs } }
+    const windows = { activityMs: DEFAULT_WINDOWS.activityMs, evidenceMs: DEFAULT_WINDOWS.evidenceMs }
+    if (query.review !== '1') return { checkedAt, entries, windows }
+    const route = reviewRoute(namedModels(settings).find(named => named.role === 'eval'))
+    if (!route) return { checkedAt, entries, windows, review: { verdicts: [], unreviewed: entries.length } }
+    const reviewed = await reviewSuspects(entries, id => this.store.tickets.get(id), reviewModelFn(this.ctx, route))
+    return { checkedAt, entries: reviewed.map(item => item.entry), windows,
+      review: { verdicts: reviewed.map(item => ({ ticketId: item.entry.ticketId, verdict: item.verdict,
+        ...(item.unusable === undefined ? {} : { unusable: item.unusable }) })),
+      unreviewed: reviewed.filter(item => item.unusable !== undefined).length } }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }

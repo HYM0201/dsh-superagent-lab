@@ -382,6 +382,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/dsh-channel.ts` | The `dsh` Channel: a reply injected into the Session's history without waking its model, answered `gone` only when no such Session is loaded |
 | `src/app/progress-watch.ts` | The deterministic progress monitor: the three times a Ticket has (activity, evidence, report) and the diagnosis each silence earns |
 | `src/app/progress-review.ts` | The bounded model review a `no_progress` diagnosis triggers, and the rules that make an invented citation or a missing answer `unknown` |
+| `src/app/review-model.ts` | The real `ReviewFn`: one narrow provider call that reads the answer from `text-delta` chunks and refuses to return partial text after a failed finish |
+| `src/app/review-suspects.ts` | The bridge from diagnosis to alert: one review per suspect Ticket, the verdict that clears, keeps or downgrades the entry, and the cases that leave it alone |
 | `src/app/model-watch.ts` | The model layer a watchdog checks: the models the settings name against the host catalog, and the line `status.ps1` prints |
 | `src/sources/dsh-read.ts` | Reads a Session's stored log through `sessionMessages`, and gives assessments its conversation through `dshThreadContext`, without tool results, system prompts or reasoning |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
@@ -450,6 +452,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/argv-roundtrip.spec.ts` | What a batch file actually receives: every argument shape is run through the real spawn path and its argv compared, which is what showed `%` and `!` survive while a line break does not |
 | `tests/service-windows.spec.ts` | The Windows service script: the four status codes, the manual-stop marker, and an unreachable management API |
 | `tests/progress-watch.spec.ts` | Each diagnosis rule, the activity and evidence times, a widened window, and the route dropping healthy Tickets |
+| `tests/review-model.spec.ts`, `tests/review-suspects.spec.ts` | The real review call: the routed model and answer budget it sends, the deltas it joins, the failed finish it refuses, and how each verdict rewrites a diagnosis |
 | `tests/progress-review.spec.ts` | The review window and its budgets, an invented citation, a bad shape, a timeout, a failed call, and an empty window |
 | `tests/watchdog-route.spec.ts` | A diagnosis changes nothing, carries the windows it used, and answers nothing for moving or ended Tickets |
 | `tests/service-params.spec.ts` | The Windows service scripts take their state directory, address, log and time limit as parameters |
