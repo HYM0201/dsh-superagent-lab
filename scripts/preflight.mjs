@@ -107,6 +107,27 @@ function storedSettings() {
     : { ok: false, detail: `directory ${JSON.stringify(directory)} is refused on win32, so the read must fall back rather than throw` }
 }
 
+/**
+ * Whether the Tickets created after this build carry the kind that picks their model.
+ *
+ * A Ticket from before the field existed has no kind and must not be counted: the check would then never pass and a
+ * reader would learn to ignore it. Only Tickets created after `lib/index.js` was written are judged, because only those
+ * ran under this build.
+ */
+function recentTicketKinds() {
+  const database = join(STATE, 'orchestrator.sqlite')
+  if (!existsSync(database)) return { ok: true, detail: 'no deployment database here' }
+  const builtAt = Date.parse(statSync(join(REPO, 'lib', 'index.js')).mtime.toISOString())
+  const db = new DatabaseSync(database, { readOnly: true })
+  const tickets = db.prepare('SELECT value FROM ticket').all().map(row => JSON.parse(row.value))
+  db.close()
+  const after = tickets.filter(ticket => Date.parse(ticket.createdAt ?? '') > builtAt)
+  if (after.length === 0) return { ok: true, detail: `none created since this build (${tickets.length} older)` }
+  const missing = after.filter(ticket => !ticket.taskKind)
+  return missing.length
+    ? { ok: false, detail: `${missing.length} of ${after.length} created since this build carry no kind: check the accept path` }
+    : { ok: true, detail: `all ${after.length} created since this build carry a kind` }
+}
 /** Whether a running host loaded this build, by comparing its start time with lib's mtime. */
 function deploymentLoaded() {
   const lib = join(REPO, 'lib', 'index.js')
@@ -149,6 +170,7 @@ check('module guards use fileURLToPath', () => {
 })
 check('the build is newer than the source', buildAge)
 check('the stored settings survive the schema', storedSettings)
+check('Tickets created since this build carry a kind', recentTicketKinds)
 if (process.argv.includes('--deploy')) check('the running host loaded this build', deploymentLoaded)
 
 const width = Math.max(...results.map(result => result.name.length))
