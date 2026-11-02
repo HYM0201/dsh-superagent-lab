@@ -272,7 +272,11 @@ export class DshExecutor implements Executor {
     if (command) await runAsWorker(this.host.context.subprocess, prepareArgv(command, this.host.store.settings().executor.shell), dirname(directory), signal, env)
       .catch(async (error: unknown) => {
         // Remove an empty directory left by a failed prepare command so a later retry does not treat it as already prepared.
-        await rmdir(directory).catch(() => { /* Absent, or holding what the command wrote, which the output explains. */ })
+        // Only when the directory is this Ticket's own: under a shared root it IS the deployment's directory, already
+        // registered as a workspace, and removing it would take away the place every other Ticket works in.
+        if (!this.host.store.settings().executor.shareDirectory) {
+          await rmdir(directory).catch(() => { /* Absent, or holding what the command wrote, which the output explains. */ })
+        }
         throw new PrepareFailed(`The prepare command failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     await mkdir(directory, { recursive: true })

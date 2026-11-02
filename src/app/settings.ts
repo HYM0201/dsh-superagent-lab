@@ -20,8 +20,15 @@ import { KV } from '../kv.ts'
  */
 export class SettingsConflict extends Error {}
 const now = (): string => new Date().toISOString()
-/** Executor settings that control shell execution paths, prepare commands, and command shims. */
-const environment = ({ executor }: SettingsValue) => JSON.stringify([executor.directory, executor.prepare, executor.blockedCommands])
+/**
+ * Executor settings that decide where a shell command runs and what the workers can reach.
+ *
+ * `shareDirectory` belongs here because it changes where every future Ticket works: a tool-origin save could point the
+ * whole deployment at one directory, which is the same class of decision as the path itself and must be as hard to make
+ * from a prompt-injected tool call as `directory` is.
+ */
+const environment = ({ executor }: SettingsValue) => JSON.stringify([executor.directory, executor.prepare,
+  executor.blockedCommands, executor.shareDirectory])
 
 /** Schema parser, settings merger, and non-panel origin guard for one settings block kind. */
 interface Block {

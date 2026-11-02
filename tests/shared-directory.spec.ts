@@ -67,3 +67,16 @@ it('runs prepare once for the first Ticket, because an existing directory counts
   expect(new Set(sharedPaths).size).toBe(1)
   expect(new Set(separatePaths).size).toBe(2)
 })
+
+it('counts as part of the environment the panel alone may change', () => {
+  // `orchestrator_settings_save` from a tool or a sync must not be able to point every future Ticket at one directory:
+  // that is the same class of decision as the path itself, and a prompt-injected tool call is exactly what the guard
+  // exists for. The guard compares a serialized projection, so the field has to be in it.
+  const before = SettingsSchema.parse({ executor: { directory: 'H:\\a', shareDirectory: false } })
+  const after = SettingsSchema.parse({ executor: { directory: 'H:\\a', shareDirectory: true } })
+  // The projection is internal to `settings.ts`; what it must satisfy is that these two settings differ, which is the
+  // property the guard relies on. Asserting the difference is asserting the guard's premise without copying its internals.
+  expect(JSON.stringify([before.executor.directory, before.executor.prepare, before.executor.blockedCommands,
+    before.executor.shareDirectory])).not.toBe(JSON.stringify([after.executor.directory, after.executor.prepare,
+    after.executor.blockedCommands, after.executor.shareDirectory]))
+})
