@@ -6,19 +6,15 @@ import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
+import { FIXED_PLACE_PATTERN } from './infra/absolute-path.ts'
 import { isWindows, pathOf, resolveProgram, spawnArgv } from './infra/process.ts'
 import { SetupError } from './setup.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
-/**
- * A regex that names one fixed location on this platform.
- *
- * POSIX takes a leading `/`. Windows takes a drive-rooted path such as `E:\dsh\state\superagent` or
- * `E:/dsh/state/superagent`, or a UNC path with a server and a share. `win32.isAbsolute` alone would also accept
- * `\state`, which resolves against the current drive, so the drive form is required here and `absoluteProblem`
- * rejects the remainder.
- */
-const ABSOLUTE = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/][\\/])/ : /^\//
+// The same rule the executor's ticket directory is held to, imported rather than copied so the two cannot drift: POSIX
+// takes a leading `/`, and Windows takes a drive-rooted path such as `E:\dsh\state\superagent` or a UNC path with a
+// server and a share. `win32.isAbsolute` alone would also accept `\state`, which resolves against the current drive.
+const ABSOLUTE = FIXED_PLACE_PATTERN
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
 export const Config = s.object({
   stateDir: s.string().pattern(ABSOLUTE).description('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),

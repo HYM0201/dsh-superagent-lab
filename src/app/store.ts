@@ -183,7 +183,26 @@ export class Store implements Repositories {
   /** Versioned settings snapshots; the current settings are the snapshot of the latest revision. */
   private readonly settingsVersions = new Versions<SettingsVersion>(this, KV.settings.revision, KV.settings.version)
   /** Current validated settings. */
-  settings(): Settings { return SettingsSchema.parse(this.settingsVersions.current()?.settings ?? {}) }
+  /**
+   * The current settings, falling back to defaults when the stored document no longer satisfies the schema.
+   *
+   * The stored value is read on every use and the plugin refuses to start if this throws, so a rule that tightens later
+   * would strand a deployment on data it wrote while the rule was looser: measured, this host had `executor.directory` set
+   * to `/srv/work` — saved by the panel when only a leading slash was accepted — and the platform-aware rule now refuses
+   * it, which would have left the plugin unable to start until a person edited the database by hand.
+   *
+   * Writing still fails strictly (`saveSettings` parses, so a bad value is refused at the point it is entered); only the
+   * read is forgiving, because a deployment that cannot start cannot be repaired from the panel that would fix it.
+   */
+  settings(): Settings {
+    const stored = this.settingsVersions.current()?.settings
+    if (stored === undefined) return SettingsSchema.parse({})
+    const parsed = SettingsSchema.safeParse(stored)
+    if (parsed.success) return parsed.data
+    this.report(new Error(`stored settings no longer satisfy the schema, so defaults are in use: ${parsed.error.issues
+      .map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`.slice(0, 500)))
+    return SettingsSchema.parse({})
+  }
   /** Revision of one settings block; each configuration page saves against its own block for optimistic concurrency. */
   blockRevision(block: SettingsSave): number { return this.get(KV.settings.block(block)) ?? 0 }
   /** Saves settings as the next revision (making it current) and increments `record.block`'s revision counter when present. */

@@ -117,10 +117,12 @@ export function ExecutionSettings() {
           <Field label={t('executionDirectory')} hint={t('executionDirectoryHint')} note={value.directory ? undefined
             : t('executionDirectoryDefault', { root: environment.root })}>
             {/* Accepts what either platform writes, because the page cannot know which host it is talking to and the
-                host is the authority: a drive or UNC root, or a leading slash. The form before this took only `/.+`,
-                which refused every Windows path before the host was ever asked. */}
+                host is the authority: a drive or UNC root, or a leading slash. Written as alternatives rather than a
+                `[\\/]` character class because HTML compiles `pattern` with the `v` flag, where a class may not hold an
+                escaped slash — that spelling compiled to nothing, so the browser silently dropped the constraint and
+                refused nothing. The form before this took only `/.*`. */}
             <Input className="dt-mono" value={value.directory} placeholder={t('executionDirectoryEmpty')} spellCheck={false}
-              pattern={'[A-Za-z]:[\\\\/].*|\\\\\\\\.*|/.*'}
+              pattern={'^([A-Za-z]:(?:\\\\|/).*|\\\\\\\\.*|/.*)$'}
               onChange={event => edit({ directory: event.target.value })} />
           </Field>
           <Field label={t('prepareCommand')} hint={t('prepareCommandHint')}>

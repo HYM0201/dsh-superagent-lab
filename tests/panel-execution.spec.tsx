@@ -131,6 +131,17 @@ it('keeps what a person types in the Execution settings, converting it once on s
   await type(blocked(), 'gh-personal, gh-other')
   await type(root(), process.platform === 'win32' ? 'C:\\srv\\my work ' : '/srv/my work ')
   expect(root().value).toBe(process.platform === 'win32' ? 'C:\\srv\\my work ' : '/srv/my work ')
+  // The pattern has to actually refuse a relative path: an unanchored or `v`-invalid spelling compiled to nothing, so
+  // the browser dropped the constraint silently and this test stayed green while the field accepted anything.
+  const patternOf = (value: string): boolean => {
+    root().value = value
+    return root().validity.patternMismatch
+  }
+  expect(patternOf('relative/path')).toBe(true)
+  expect(patternOf('/srv/work')).toBe(false)
+  expect(patternOf('C:\\srv\\work')).toBe(false)
+  expect(patternOf('\\\\server\\share')).toBe(false)
+  root().value = process.platform === 'win32' ? 'C:\\srv\\my work ' : '/srv/my work '
   await type(workers(), '')
   expect(workers().value).toBe('')
   await type(workers(), '2')

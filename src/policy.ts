@@ -11,13 +11,8 @@ import { sameName } from './infra/text.ts'
 import { WORKER_COMMANDS } from './infra/environment.ts'
 import { PrepareShellSchema } from './infra/prepare.ts'
 
-/**
- * A regex that names one fixed location on this platform, mirroring the rule `deployment.ts` applies to `stateDir`.
- *
- * A plain `path.isAbsolute` would also accept `\state` on Windows, which resolves against the current drive rather
- * than naming one location; requiring the drive or UNC form is what makes the directory a stable place to work in.
- */
-const ABSOLUTE_PATH = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/][\\/])/ : /^\//
+// One rule for the ticket directory and the deployment's own stateDir, so the two cannot drift apart.
+import { isFixedPlace } from './infra/absolute-path.ts'
 
 export const RuleIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
 export const RuleMatchSchema = z.object({ rule_id: RuleIdSchema, reason: z.string().trim().min(1).max(500) }).strict()
@@ -140,7 +135,7 @@ export const ExecutorConfigSchema = z.object({
   /** Per-kind candidates, tried in order before falling back to `model`. */
   route: RouteSchema,
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
-  directory: z.string().trim().refine(path => path === '' || ABSOLUTE_PATH.test(path), 'An absolute path, or empty for <stateDir>/work').default(''),
+  directory: z.string().trim().refine(path => path === '' || isFixedPlace(path), 'An absolute path, or empty for <stateDir>/work').default(''),
   prepare: z.string().max(LIMITS.prepareCommand).default(''),
   // The interpreter for `prepare`: `auto` takes the platform's shell, and forcing one keeps a command written for the
   // other platform runnable instead of silently translating between `$VAR` and `$env:VAR`.
