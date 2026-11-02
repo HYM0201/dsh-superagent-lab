@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 
 const DATABASE = 'E:\\dsh\\state\\superagent\\orchestrator.sqlite'
 const WORK_ROOT = 'E:\\dsh\\state\\superagent\\work'
@@ -189,7 +190,7 @@ export function run({ dryRun, days, root, database }) {
 
 
 // Only when invoked directly: importing this for a test must not touch the archive.
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname.slice(1))) {
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   try {
     const options = parseArgs(process.argv.slice(2))
     if (options.help) {
