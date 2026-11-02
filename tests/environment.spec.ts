@@ -8,55 +8,109 @@ import { SENSITIVE_ENV_PATTERN, type SubprocessRuntime } from '@deepseek-ai/dsh-
 import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDirectory, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
   from '../src/infra/environment.ts'
 import { CliError } from '../src/infra/commands.ts'
-import { testDeployment } from './fixtures/deployment.ts'
+import { isWindows, samePath, spawnArgv } from '../src/infra/process.ts'
+import { testDeployment, testGithub } from './fixtures/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
+import { asciiTemp, collect, launcherName, pathEntry, printer, program, run, systemPath } from './fixtures/program.ts'
 
 // Git and shell subprocesses can exceed the 5s default timeout when the test suite runs in parallel.
 vi.setConfig({ testTimeout: 30_000 })
 const exec = promisify(execFile)
 let dir: string
-const program = (path: string, body: string): string => { writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); return path }
+/** The name a written shim carries on this platform; a POSIX shim is the bare command name. */
+const shimFile = (name: string): string => launcherName(name)
 /** Worker shell environment after DSH strips credential-shaped variables. */
 const workerEnv = (env: Record<string, string | undefined>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && !SENSITIVE_ENV_PATTERN.test(entry[0])))
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'environment-')); mkdirSync(join(dir, 'real')) })
+beforeEach(() => {
+  // `cmd.exe` reads a batch file in the console code page, so a `.cmd` in a non-ASCII directory cannot carry its own
+  // path. The deployment's state directory is documented as ASCII for that reason; these tests use one too.
+  dir = mkdtempSync(join(asciiTemp(), 'environment-'))
+  mkdirSync(join(dir, 'real'))
+})
 afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
 describe('worker shims', () => {
-  it('run a wrapper that calls `gh` by name without reaching the shim again, and keep the caller\'s other PATH entries', async () => {
-    program(join(dir, 'real', 'gh'), 'echo "{\\"login\\":\\"agent-bot\\",\\"config\\":\\"$GH_CONFIG_DIR\\",\\"path\\":\\"$PATH\\"}"')
-    const wrapper = program(join(dir, 'gh-agent'), `GH_CONFIG_DIR=${dir}/agent-config exec gh "$@"`)
-    await writeEnvironment(testDeployment({ stateDir: dir, github: { ...testDeployment().github, cli: wrapper }, feishu: undefined }), [])
+  it('forward to the real CLI and remove the shim directory from PATH, keeping the caller\'s other entries', async () => {
+    const real = program(join(dir, 'real'), 'gh', `process.stdout.write(JSON.stringify({
+  login: 'agent-bot',
+  path: process.env.PATH,
+  shimOnPath: (process.env.PATH ?? '').split(${JSON.stringify(isWindows ? ';' : ':')})
+    .some(entry => entry.toLowerCase() === ${JSON.stringify(workerBin(dir))}.toLowerCase()),
+}))`)
+    await writeEnvironment(testDeployment({ stateDir: dir, github: testGithub({ cli: real }), feishu: undefined }), [])
     const bin = workerBin(dir)
-    const path = [bin, join(dir, 'venv'), join(dir, 'real'), '/usr/bin', '/bin'].join(':')
-    const { stdout } = await exec('gh', ['api', 'user'], { env: { PATH: path }, timeout: 10_000 })
-    expect(JSON.parse(stdout)).toEqual({ login: 'agent-bot', config: `${dir}/agent-config`, path: [join(dir, 'venv'), join(dir, 'real'), '/usr/bin', '/bin'].join(':') })
+    const venv = join(dir, 'venv')
+    // The shim is first on PATH and the real CLI follows it; the system directories stay so `cmd.exe` itself resolves.
+    const path = pathEntry(bin, venv, join(dir, 'real'), ...systemPath())
+    const { stdout } = await run(join(bin, shimFile('gh')), ['api', 'user'], { env: { PATH: path, PATHEXT: process.env.PATHEXT } })
+    const printed = JSON.parse(stdout)
+    expect(printed).toMatchObject({ login: 'agent-bot', shimOnPath: false })
+    // The shim removed itself and left every other entry in order, the system directories included.
+    expect(printed.path.split(isWindows ? ';' : ':').slice(0, 2)).toEqual([venv, join(dir, 'real')])
   })
+  it('keep a wrapper that calls the CLI by name from reaching the shim again', async () => {
+    const real = program(join(dir, 'real'), 'gh', `process.stdout.write(JSON.stringify({ login: 'agent-bot', path: process.env.PATH }))`)
+    // A deployment's wrapper is a script of its own platform that sets its account and then invokes the real CLI by
+    // name: POSIX `GH_CONFIG_DIR=... exec gh "$@"`, Windows `set GH_CONFIG_DIR=... & call gh %*`. Calling by name is
+    // exactly the recursion the shim has to break, so this asserts the wrapper reaches the real CLI, not the shim.
+    const wrapper = isWindows ? join(dir, 'gh-agent.cmd') : join(dir, 'gh-agent')
+    writeFileSync(wrapper, isWindows
+      ? `@echo off\r\nset "GH_CONFIG_DIR=${join(dir, 'agent-config')}"\r\ncall gh %*\r\nexit /b %ERRORLEVEL%\r\n`
+      : `#!/bin/sh\nGH_CONFIG_DIR='${join(dir, 'agent-config')}'\nexport GH_CONFIG_DIR\nexec gh "$@"\n`)
+    if (!isWindows) chmodSync(wrapper, 0o755)
+    await writeEnvironment(testDeployment({ stateDir: dir, github: testGithub({ cli: wrapper }), feishu: undefined }), [])
+    const bin = workerBin(dir)
+    const path = pathEntry(bin, join(dir, 'real'), ...systemPath())
+    const printed = JSON.parse(await collect(join(bin, shimFile('gh')), ['api', 'user'], { PATH: path, PATHEXT: process.env.PATHEXT }))
+    expect(printed.login).toBe('agent-bot')
+    // The wrapper found the real CLI because the shim had already taken itself off PATH.
+    expect(printed.path.split(isWindows ? ';' : ':').some((entry: string) => samePath(entry, bin))).toBe(false)
+  }, 60_000)
   it('make `lark-cli` fail without a Feishu bot and each blocked command fail with the agent\'s login', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), ['personal-gh'])
     const bin = workerBin(dir)
-    await expect(exec(join(bin, 'lark-cli'), ['im', '+chat-list'])).rejects.toMatchObject({ code: 1, stderr: 'lark-cli is unavailable: this installation has no Feishu bot.\n' })
-    await expect(exec(join(bin, 'personal-gh'), [])).rejects.toMatchObject({ code: 1, stderr: 'personal-gh is blocked in this installation; use gh, which acts as agent-bot.\n' })
+    // A batch file ends its `echo` with CRLF, so a message is compared without the trailing line break.
+    const stderrOf = async (program: string, args: string[]): Promise<string> =>
+      ((await run(program, args).catch((error: unknown) => error) as { stderr?: string }).stderr ?? '').trim()
+    expect(await stderrOf(join(bin, shimFile('lark-cli')), ['im', '+chat-list']))
+      .toBe('lark-cli is unavailable: this installation has no Feishu bot.')
+    expect(await stderrOf(join(bin, shimFile('personal-gh')), []))
+      .toBe('personal-gh is blocked in this installation; use gh, which acts as agent-bot.')
   })
   it('keep `gh` and `lark-cli` working, and shim no `git`, when the blocked commands name the commands workers need', async () => {
-    const gh = program(join(dir, 'gh-agent'), 'echo gh "$@"'), lark = program(join(dir, 'lark-bot'), 'echo lark "$@"')
+    const gh = program(join(dir), 'gh-agent', `process.stdout.write(process.argv.slice(2).join(' '))`)
+    const lark = program(join(dir), 'lark-bot', `process.stdout.write(process.argv.slice(2).join(' '))`)
     const base = testDeployment()
-    await writeEnvironment(testDeployment({ stateDir: dir, github: { ...base.github, cli: gh }, feishu: { ...base.feishu!, cli: lark } }), ['gh', 'git', 'lark-cli'])
+    await writeEnvironment(testDeployment({ stateDir: dir, github: testGithub({ cli: gh }), feishu: { ...base.feishu!, cli: lark } }), ['gh', 'git', 'lark-cli'])
     const bin = workerBin(dir)
-    expect([(await exec(join(bin, 'gh'), ['api', 'user'])).stdout, (await exec(join(bin, 'lark-cli'), ['im'])).stdout]).toEqual(['gh api user\n', 'lark im\n'])
+    expect([(await run(join(bin, shimFile('gh')), ['api', 'user'])).stdout, (await run(join(bin, shimFile('lark-cli')), ['im'])).stdout])
+      .toEqual(['api user', 'im'])
     expect(readdirSync(bin)).not.toContain('git')
+  })
+  it('treat a blocked name that differs only in case as the command workers need', async () => {
+    await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), ['GH', 'git'])
+    // `GH` is the reserved `gh` on Windows, where command names compare case-insensitively; POSIX keeps them distinct.
+    const bin = workerBin(dir)
+    if (isWindows) expect(readdirSync(bin).sort()).toEqual(['gh.cmd', 'lark-cli.cmd'])
+    else expect(readdirSync(bin).sort()).toEqual(['GH', 'gh', 'lark-cli'])
   })
   it('replace only what dsh-superagent wrote and refuse anything else in its places', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), ['old-cli'])
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'lark-cli'])
-    // A file that merely contains the marker on a later line, a symlink to a shim, and a foreign gitconfig are all rejected.
-    writeFileSync(join(workerBin(dir), 'notes'), `notes\nmore\n${readFileSync(join(workerBin(dir), 'gh'), 'utf8').split('\n')[1]}\n`)
-    await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${join(workerBin(dir), 'notes')} was not written by dsh-superagent`)
-    rmSync(join(workerBin(dir), 'notes'))
-    symlinkSync(join(workerBin(dir), 'gh'), join(workerBin(dir), 'link'))
+    const bin = workerBin(dir)
+    expect(readdirSync(bin).sort()).toEqual([launcherName('gh'), launcherName('lark-cli')].sort())
+    // A file that merely contains the marker on a later line, and a foreign gitconfig, are both rejected.
+    const notes = join(bin, 'notes')
+    writeFileSync(notes, `notes\nmore\n${readFileSync(join(bin, launcherName('gh')), 'utf8').split(/\r?\n/)[1]}\n`)
+    await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${notes} was not written by dsh-superagent`)
+    rmSync(notes)
+    // A symbolic link to a shim is not a regular file, so it is refused too; a junction stands in where NTFS needs one.
+    const link = join(bin, 'link')
+    if (isWindows) symlinkSync(bin, link, 'junction')
+    else symlinkSync(join(bin, launcherName('gh')), link)
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow('link was not written by dsh-superagent')
-    rmSync(join(workerBin(dir), 'link'))
+    rmSync(link, { recursive: true, force: true })
     writeFileSync(workerGitConfig(dir), '[user]\n\tname = someone\n')
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${workerGitConfig(dir)} was not written by dsh-superagent`)
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toBe('[user]\n\tname = someone\n')
@@ -64,9 +118,11 @@ describe('worker shims', () => {
   it('replaces the files it wrote under the project\'s earlier names', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), ['old-cli', 'older-cli'])
     const legacy = (file: string, name: string) => writeFileSync(file, readFileSync(file, 'utf8').replace('Written by dsh-superagent', `Written by ${name}`))
-    legacy(join(workerBin(dir), 'old-cli'), 'dsh-tag'); legacy(join(workerBin(dir), 'older-cli'), 'dsh-freelancer'); legacy(workerGitConfig(dir), 'dsh-go')
+    legacy(join(workerBin(dir), shimFile('old-cli')), 'dsh-tag')
+    legacy(join(workerBin(dir), shimFile('older-cli')), 'dsh-freelancer')
+    legacy(workerGitConfig(dir), 'dsh-go')
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'lark-cli'])
+    expect(readdirSync(workerBin(dir)).sort()).toEqual([launcherName('gh'), launcherName('lark-cli')].sort())
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toContain('Written by dsh-superagent')
   })
 })
@@ -75,16 +131,21 @@ describe('agent git configuration', () => {
   it('ignores the operator\'s global and system git configuration, also after DSH drops credential-shaped variables', async () => {
     const home = join(dir, 'home'); mkdirSync(home)
     // Operator configuration that rewrites HTTPS to SSH, enables commit signing, and sets a credential helper.
-    writeFileSync(join(home, '.gitconfig'), '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n[commit]\n\tgpgsign = true\n[credential]\n\thelper = osxkeychain\n')
-    const deployment = testDeployment({ stateDir: dir, github: { ...testDeployment().github, cli: '/opt/agent tools/gh' } })
+    const operator = join(home, '.gitconfig')
+    writeFileSync(operator, '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n[commit]\n\tgpgsign = true\n[credential]\n\thelper = osxkeychain\n')
+    const deployment = testDeployment({ stateDir: dir, github: testGithub({ cli: '/opt/agent tools/gh' }) })
     await writeEnvironment(deployment, [])
     // Operator identity variables and git's fallback from the OS username must not apply to worker commits.
     const env = workerEnv({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.abbrev', GIT_CONFIG_VALUE_0: '12', GIT_AUTHOR_NAME: 'Operator', GIT_COMMITTER_EMAIL: 'operator@example.com', ...agentVariables(dir) })
+    // `HOME` is not where Windows reads a global gitconfig, so the isolated file is what the worker's git sees either way.
     const git = async (...args: string[]): Promise<string> => (await exec('git', args, { cwd: dir, env })).stdout.trim()
     await git('init', '-q', 'repo')
     await exec('git', ['-C', 'repo', 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git'], { cwd: dir, env })
     expect(await git('-C', 'repo', 'remote', 'get-url', '--push', 'origin')).toBe('https://github.com/acme/widgets.git')
-    expect(await git('config', '--show-origin', '--get-all', 'credential.https://github.com.helper')).toBe(`file:${workerGitConfig(dir)}\t${credentialHelper('/opt/agent tools/gh')}`)
+    // `-z` is what `verifyEnvironment` reads, and it quotes nothing; a plain `--show-origin` would C-escape a non-ASCII
+    // path under `core.quotePath`, which is a display difference rather than a different configuration.
+    expect(await git('config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper')).toBe(
+      `file:${workerGitConfig(dir)}\0${credentialHelper('/opt/agent tools/gh')}\0`)
     expect(await git('config', '--get-all', 'credential.helper')).toBe('')
     await expect(git('config', 'commit.gpgsign')).rejects.toThrow()
     await expect(git('config', 'core.abbrev')).rejects.toThrow()
@@ -98,9 +159,9 @@ describe('agent git configuration', () => {
 
 it('fails instead of asking the operator\'s askpass helpers when the agent\'s credential helper has no answer', async () => {
   const log = join(dir, 'asked')
-  const askpass = program(join(dir, 'askpass'), `echo asked >> ${log}; echo operator-secret`)
-  const agent = program(join(dir, 'real', 'gh'), 'exit 0')
-  const deployment = testDeployment({ stateDir: dir, github: { ...testDeployment().github, cli: agent } })
+  const askpass = program(join(dir), 'askpass', `require('node:fs').appendFileSync(${JSON.stringify(log)}, 'asked\\n'); process.stdout.write('operator-secret')`)
+  const agent = program(join(dir, 'real'), 'gh', 'process.exit(0)')
+  const deployment = testDeployment({ stateDir: dir, github: testGithub({ cli: agent }) })
   await writeEnvironment(deployment, [])
   const env = workerEnv({ PATH: process.env.PATH, HOME: dir, GIT_ASKPASS: askpass, SSH_ASKPASS: askpass, ...agentVariables(dir) })
   await exec('git', ['init', '-q', 'repo'], { cwd: dir, env })
@@ -113,23 +174,30 @@ it('fails instead of asking the operator\'s askpass helpers when the agent\'s cr
 
 it('removes every spelling of a directory from PATH and keeps the other entries', () => {
   mkdirSync(join(dir, 'state', 'worker-bin'), { recursive: true })
-  symlinkSync(join(dir, 'state'), join(dir, 'link'))
+  // A junction is the directory link NTFS offers without a symbolic-link privilege; POSIX takes a plain symlink.
+  symlinkSync(join(dir, 'state'), join(dir, 'link'), isWindows ? 'junction' : undefined as unknown as undefined)
   const bin = join(dir, 'state', 'worker-bin')
-  expect(withoutDirectory([`${bin}/`, join(dir, 'link', 'worker-bin'), '/usr/bin', 'node_modules/.bin'].join(':'), bin)).toBe('/usr/bin:node_modules/.bin')
+  const others = [join(dir, 'tools'), 'node_modules/.bin']
+  expect(withoutDirectory(pathEntry(`${bin}${isWindows ? '\\' : '/'}`, join(dir, 'link', 'worker-bin'), ...others), bin)).toBe(pathEntry(...others))
 })
 
 /** Minimal SubprocessRuntime backed by child_process.spawn with an isolated global git config. */
 const subprocess = (config: string): SubprocessRuntime => ({
   spawn: ({ argv, cwd }: { argv: readonly string[]; cwd: string }) => {
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: gitEnv({ GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }) })
+    // The application spawns a resolved program through the platform's argv adaptation, so the stub does the same: a
+    // `.cmd` launcher cannot be started by `CreateProcess` directly, and a fixture that tried would only fail here.
+    const adapted = spawnArgv(argv[0]!, argv.slice(1))
+    const child = spawn(adapted[0]!, adapted.slice(1),
+      { cwd, env: gitEnv({ GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }), windowsVerbatimArguments: isWindows })
     const output = { stdout: '', stderr: '' }
-    child.stdout.on('data', chunk => { output.stdout += String(chunk) })
-    child.stderr.on('data', chunk => { output.stderr += String(chunk) })
+    child.stdout.on('data', (chunk: unknown) => { output.stdout += String(chunk) })
+    child.stderr.on('data', (chunk: unknown) => { output.stderr += String(chunk) })
     const reader = (name: 'stdout' | 'stderr') => ({ readFrom: () => ({ text: output[name], nextOffset: 0, lossy: false }) })
-    const done = new Promise(resolve => child.on('close', code => resolve({ exitCode: code, signal: null })))
+    const done = new Promise(resolve => child.on('close', (code: number | null) => resolve({ exitCode: code, signal: null })))
     return { done, collected: { stdout: reader('stdout'), stderr: reader('stderr') } }
   },
 }) as unknown as SubprocessRuntime
+
 describe('ticket directory check', () => {
   const signal = new AbortController().signal
   const env = () => gitEnv({ GIT_CONFIG_GLOBAL: join(dir, 'global'), GIT_CONFIG_NOSYSTEM: '1' })
@@ -154,8 +222,9 @@ describe('ticket directory check', () => {
     await expect(check('repo')).rejects.toThrow(/bad config/)
   })
   it('reports a failed command\'s exit status', async () => {
-    const failing = ['sh', '-c', 'echo nope >&2; exit 3']
-    const error = await runAsWorker(subprocess(join(dir, 'global')), failing, dir, signal).catch((e: unknown) => e)
+    // The runner is a Node program on both platforms, so the exit status is the one written here.
+    const failing = program(join(dir, 'bin'), 'failing', `process.stderr.write('nope\\n'); process.exit(3)`)
+    const error = await runAsWorker(subprocess(join(dir, 'global')), [failing], dir, signal).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CliError)
     expect(error).toMatchObject({ message: 'nope', exitCode: 3 })
   })
@@ -184,3 +253,5 @@ describe('the repository the host\'s environment names', () => {
     } finally { vi.unstubAllEnvs() }
   })
 })
+
+

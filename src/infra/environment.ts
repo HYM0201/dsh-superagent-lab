@@ -10,6 +10,8 @@ import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
+import { isWindows, joinPath, mergeEnv, spawnArgv } from './process.ts'
+import { batchName, forwardingBody, refusalFor } from './windows-shim.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
@@ -57,50 +59,69 @@ export function agentVariables(stateDir: string): Record<string, string | undefi
   }
 }
 
-/** True when a regular file starts with the dsh-superagent marker in its first two lines; a symbolic link, directory, or other non-regular file never counts as written by dsh-superagent. */
+/**
+ * True when a regular file starts with the dsh-superagent marker in one of the positions this project writes it:
+ * POSIX puts a shebang first and the marker on the second line, Windows puts the marker in a batch comment on the
+ * first. A symbolic link, directory, or other non-regular file never counts as written by dsh-superagent.
+ */
 async function written(file: string): Promise<boolean> {
   if (!(await lstat(file)).isFile()) return false
-  const head = (await readFile(file, 'utf8')).split('\n', 2)
-  return [MARKER, ...LEGACY_MARKERS].some(marker => head.includes(marker))
+  const head = (await readFile(file, 'utf8')).split(/\r?\n/, 2)
+  return [MARKER, ...LEGACY_MARKERS].some(marker => head.includes(marker) || head.includes(BATCH_MARKER_PREFIXED(marker)))
 }
+/** The marker as a batch comment, which is how a Windows shim carries the same text. */
+const BATCH_MARKER_PREFIXED = (marker: string): string => `@rem ${marker.slice(2)}`
 async function own(file: string, text: string, mode = 0o644): Promise<void> {
   let foreign = false
   try { foreign = !await written(file) } catch { /* The file does not exist yet. */ }
   if (foreign) throw new SetupError('foreignFile', { file })
   const temporary = `${file}.${process.pid}.tmp`
+  // Windows ignores a POSIX mode; writing it anyway keeps the call sites identical on both platforms.
   await writeFile(temporary, text, { mode })
   await rename(temporary, file)
 }
 
 /**
  * Atomically writes worker CLI shims and the isolated git configuration file into the state directory, refusing to overwrite foreign files.
- * Each shim strips the shim directory from PATH before exec so wrapper scripts resolving `gh` or `lark-cli` by name reach the real binary.
+ * Each shim strips the shim directory from PATH before running the real program, so a wrapper that resolves `gh` or
+ * `lark-cli` by name reaches the real binary instead of the shim that called it.
+ *
+ * POSIX writes an extensionless `#!/bin/sh` file with mode 0o755. Windows writes `<name>.cmd`, because `CreateProcess`
+ * runs only PE images and `PATH` lookup there is driven by `PATHEXT`; see `windows-shim.ts` for the bodies.
  */
 export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' | 'repository' | 'github' | 'feishu'>, blockedCommands: readonly string[]): Promise<void> {
   const { stateDir, repository, github, feishu } = deployment
   const dir = workerBin(stateDir)
   await mkdir(dir, { recursive: true })
   const before = await readdir(dir)
-  for (const name of before) { const file = join(dir, name); if (!await written(file)) throw new SetupError('foreignFile', { file }) }
-  // Workers may be running concurrently: write each shim to a temp file and atomically rename it so no command ever resolves past the shim directory.
+  for (const name of before) { const file = join(dir, name); if (!await written(file)) throw new SetupError('foreignFile', { file }) }  // Workers may be running concurrently: write each shim to a temp file and atomically rename it so no command ever resolves past the shim directory.
   const kept = new Set<string>()
   const shim = async (name: string, body: string): Promise<void> => {
-    const temporary = join(dir, `.${name}.${process.pid}.tmp`)
-    await writeFile(temporary, `#!/bin/sh\n${MARKER}\n${body}\n`, { mode: 0o755 })
-    await rename(temporary, join(dir, name))
-    kept.add(name)
+    const file = isWindows ? batchName(name) : name
+    const temporary = join(dir, `.${file}.${process.pid}.tmp`)
+    // A batch file carries the marker as `@rem`, which is a legal comment; POSIX puts it under the shebang.
+    await writeFile(temporary, isWindows ? `@rem ${MARKER.slice(2)}\r\n${body}\r\n` : `#!/bin/sh\n${MARKER}\n${body}\n`, { mode: 0o755 })
+    await rename(temporary, join(dir, file))
+    kept.add(file)
   }
   const withoutShims = [
     `self=${shellQuote(dir)}`, 'rest=', 'IFS=:', 'set -f',
     'for entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done',
     'set +f', 'unset IFS', 'PATH=$rest', 'export PATH',
   ].join('\n')
-  const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
-  const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  await shim('gh', run(github.cli))
-  await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
-  for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
-    await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
+  const run = (program: string): string => isWindows
+    ? forwardingBody(program, dir)
+    : `${withoutShims}\nexec ${shellQuote(program)} "$@"`
+  /** A shim that only refuses, with the message a worker sees and its exit status. */
+  const refuse = (message: string): string => isWindows ? refusalFor(message) : `echo ${shellQuote(message)} >&2\nexit 1`
+  // Without a GitHub connection the shim still exists and says so: a worker that runs gh learns the deployment has
+  // none, instead of reaching whatever gh the operator's own PATH happens to hold.
+  await shim('gh', github ? run(github.cli) : refuse('gh is unavailable: this installation has no GitHub connection.'))
+  await shim('lark-cli', feishu ? run(feishu.cli) : refuse('lark-cli is unavailable: this installation has no Feishu bot.'))
+  // A Windows comparison of command names is case-insensitive, so `GH` cannot slip a reserved name past the check.
+  const reserved = new Set(WORKER_COMMANDS.map(name => isWindows ? name.toLowerCase() : name))
+  for (const name of new Set(blockedCommands.filter(name => !reserved.has(isWindows ? name.toLowerCase() : name)))) {
+    await shim(name, refuse(`${name} is blocked in this installation; use gh, which acts as ${github?.login ?? 'the agent account'}.`))
   }
   for (const name of before) if (!kept.has(name)) await unlink(join(dir, name))
   await own(workerGitConfig(stateDir), [
@@ -108,8 +129,10 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
     // Make git refuse to commit without an explicit identity set by the worker instead of guessing from the operator's OS user.
     '[user]', '\tuseConfigOnly = true',
     '[credential]', '\thelper =',
-    '[credential "https://github.com"]', `\thelper = ${gitQuote(credentialHelper(github.cli))}`,
-    '[url "https://github.com/"]', '\tinsteadOf = git@github.com:', '\tinsteadOf = ssh://git@github.com/',
+    // A GitHub credential helper and its URL rewrite exist only with a connection; a deployment over another Source
+    // commits nothing to GitHub, and a rewrite would still send its git there.
+    ...github ? ['[credential "https://github.com"]', `\thelper = ${gitQuote(credentialHelper(github.cli))}`,
+      '[url "https://github.com/"]', '\tinsteadOf = git@github.com:', '\tinsteadOf = ssh://git@github.com/'] : [],
     // Include Git LFS filters because the operator's global gitconfig (which usually holds them) is ignored.
     '[filter "lfs"]', '\tclean = git-lfs clean -- %f', '\tsmudge = git-lfs smudge -- %f', '\tprocess = git-lfs filter-process', '\trequired = true',
   ].join('\n') + '\n')
@@ -117,7 +140,9 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
 
 /** Applies environment overrides and prepends worker shims to `process.env.PATH`, returning a restore callback. */
 export function applyEnvironment(variables: Record<string, string | undefined>, stateDir: string, path: string): () => void {
-  const values = { ...variables, PATH: [workerBin(stateDir), path].join(delimiter) }
+  const shimmed = joinPath([workerBin(stateDir), path])
+  // Windows carries `PATH` and `Path` as one key; dropping both leaves a child with exactly the entry we set.
+  const values = mergeEnv({ PATH: undefined, ...isWindows ? { Path: undefined } : {} } as Record<string, string | undefined>, { ...variables, PATH: shimmed })
   const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]))
   const apply = (env: Record<string, string | undefined>): void => { for (const [name, value] of Object.entries(env)) { if (value === undefined) delete process.env[name]; else process.env[name] = value } }
   apply(values)
@@ -134,12 +159,18 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
   throw new CliError(read(handle.collected.stderr).trim() || `${argv.join(' ')} ${ended}`, undefined, exitCode ?? undefined)
 }
 
-/** Verifies that worker git invocations resolve the deployment's GitHub credential helper. */
+/**
+ * Verifies that worker git invocations resolve the deployment's GitHub credential helper.
+ *
+ * Without a GitHub connection there is no helper to verify, so this checks only that the isolated file is the one git
+ * reads, which still matters: an operator's own credential helper must not apply to a worker's commits.
+ */
 export async function verifyEnvironment(deployment: Pick<Deployment, 'github' | 'stateDir'>, subprocess: SubprocessRuntime, signal: AbortSignal): Promise<void> {
   const { github, stateDir } = deployment
   // `-z` separates fields with NUL and never quotes paths.
   const helpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => '')).split('\0')
-  if (helpers.join('\0') !== [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ''].join('\0')) throw new SetupError('gitTooOld')
+  const expected = github ? [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ''] : ['']
+  if (helpers.join('\0') !== expected.join('\0')) throw new SetupError('gitTooOld')
 }
 
 /**

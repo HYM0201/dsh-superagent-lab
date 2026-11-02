@@ -1,6 +1,6 @@
 /** Resolves packaged asset paths from either the source tree or the compiled lib/ output. */
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 let cached: string | undefined
@@ -17,4 +17,13 @@ export function packageRoot(): string {
   }
   throw new Error('dsh-superagent package root not found')
 }
-export const packagePath = (...parts: string[]): string => join(packageRoot(), ...parts)
+/**
+ * Resolves a packaged asset on disk.
+ *
+ * `parts` name a file inside the package, except when a caller passes a path outside it: `relative` answers with an
+ * absolute path when the two are on different drives, and that path must not be nested under the package root.
+ */
+export function packagePath(...parts: string[]): string {
+  const outside = parts.find(part => isAbsolute(part))
+  return outside ? resolve(outside, ...parts.slice(parts.indexOf(outside) + 1)) : join(packageRoot(), ...parts)
+}

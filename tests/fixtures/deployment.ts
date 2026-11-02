@@ -11,9 +11,12 @@ export const testMachine = (overrides: Partial<Machine> = {}): Machine => ({
   stateDir: '/tmp/dsh-superagent-test', promptMaxChars: reference(100000), admissionContextMaxPages: reference(10),
   admissionContextTimeoutMs: reference(15000), ...overrides,
 })
+/** The GitHub account a test deployment starts with, complete so a caller can override one field and keep the rest. */
+export const testGithub = (overrides: Partial<{ cli: string; login: string; noreply: string }> = {}) =>
+  ({ cli: '/bin/false', login: 'agent-bot', noreply: '7+agent-bot@users.noreply.github.com', ...overrides })
 export const testDeployment = (overrides: Partial<Deployment> = {}): Deployment => ({
   ...testMachine(), repository: 'acme/widgets',
-  github: { cli: '/bin/false', login: 'agent-bot', noreply: '7+agent-bot@users.noreply.github.com' },
+  github: testGithub(),
   feishu: { cli: '/bin/false', botId: 'ou_bot', appId: 'cli_bot', brand: 'feishu', name: 'Widgets Bot' },
   ...overrides,
 })

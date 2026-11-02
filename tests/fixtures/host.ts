@@ -17,6 +17,21 @@ import { Commands } from '../../src/infra/commands.ts'
 import { credentialHelper, workerGitConfig } from '../../src/infra/environment.ts'
 import type { Trigger } from '../../src/core/index.ts'
 import { testMachine } from './deployment.ts'
+import { isWindows } from '../../src/infra/process.ts'
+import { prepareArgv } from '../../src/infra/prepare.ts'
+
+/**
+ * True when an argv is a prepare command.
+ *
+ * A prepare command runs under the interpreter `prepareArgv` chooses for this host, so a fixture that matched `sh` would
+ * miss it on Windows, where the argv starts with PowerShell. The check asks `prepareArgv` itself, so a host with neither
+ * PowerShell build still recognises the shape it would produce.
+ */
+export const isPrepareArgv = (argv: readonly string[]): boolean => {
+  let expected: string
+  try { expected = prepareArgv('x').slice(0, -1).join(' ') } catch { expected = isWindows ? 'powershell -NoProfile -NonInteractive -Command' : 'sh -c' }
+  return argv.join(' ').startsWith(expected)
+}
 
 export const MEMBER = 'ou_alice'
 export const CHAT = 'oc_team'
@@ -150,14 +165,15 @@ export async function startRuntime(seed?: (store: Store) => void) {
     ['git config -z --show-origin --get-all credential.https://github.com.helper']: `file:${workerGitConfig(directory)}\0${credentialHelper(AGENT)}\0`,
     [scoped]: `global\0credential.helper\n\0global\0credential.https://github.com.helper\n${credentialHelper(AGENT)}\0`,
   }
-  /** A prepare command (`sh -c`) waits for this while it is set. */
+  /** A prepare command waits for this while it is set. */
   const hooks: { prepare?: Promise<void> } = {}
   const subprocess = { spawn: vi.fn((spec: { argv: readonly string[] }) => {
     const argv = [...spec.argv]
     while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
     const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
     const exited = { exitCode: 0, signal: null }
-    const done = argv[0] === 'sh' && hooks.prepare ? hooks.prepare.then(() => exited) : Promise.resolve(exited)
+    // A prepare command runs under the interpreter `prepareArgv` chose, which is the platform's shell, not always `sh`.
+    const done = isPrepareArgv(argv) && hooks.prepare ? hooks.prepare.then(() => exited) : Promise.resolve(exited)
     return { done, collected: { stdout: reader(answers[argv.join(' ')] ?? ''), stderr: reader('') } }
   }) }
   const agents = new Map<string, FakeAgent>()

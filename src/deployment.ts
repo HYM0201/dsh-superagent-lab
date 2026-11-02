@@ -1,19 +1,27 @@
 /** Plugin configuration and startup verification for repository access and agent CLI identities. */
 import { LIMITS } from './limits.ts'
-import { accessSync, constants, statSync } from 'node:fs'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { Volatile } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
+import { isWindows, pathOf, resolveProgram, spawnArgv } from './infra/process.ts'
 import { SetupError } from './setup.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
-const absolute = (description: string) => s.string().pattern(/^\//).description(`${description} Absolute path.`)
+/**
+ * A regex that names one fixed location on this platform.
+ *
+ * POSIX takes a leading `/`. Windows takes a drive-rooted path such as `E:\dsh\state\superagent` or
+ * `E:/dsh/state/superagent`, or a UNC path with a server and a share. `win32.isAbsolute` alone would also accept
+ * `\state`, which resolves against the current drive, so the drive form is required here and `absoluteProblem`
+ * rejects the remainder.
+ */
+const ABSOLUTE = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/][\\/])/ : /^\//
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
 export const Config = s.object({
-  stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),
+  stateDir: s.string().pattern(ABSOLUTE).description('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),
   promptMaxChars: s.number().min(LIMITS.promptMaxChars.min).max(LIMITS.promptMaxChars.max).step(1).default(100000)
     .description('Largest saved prompt configuration, in characters.').volatile(),
   admissionContextMaxPages: s.number().min(LIMITS.admissionContextMaxPages.min).max(LIMITS.admissionContextMaxPages.max).step(1).default(10)
@@ -51,28 +59,42 @@ export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
 export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = { github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape) }
 
 export interface Deployment extends Machine {
+  /** The repository the GitHub Source works on; absent when a deployment runs without GitHub. */
   repository: string
-  github: { cli: string; login: string; noreply: string }
+  /** The agent's GitHub account; absent when a deployment runs without GitHub. */
+  github?: { cli: string; login: string; noreply: string }
   feishu?: FeishuBot
 }
+/** A deployment that does have a GitHub connection, so a caller can use `repository` and `github` without a check. */
+export interface GithubDeployment extends Deployment {
+  repository: string
+  github: { cli: string; login: string; noreply: string }
+}
+/** True when this deployment has a GitHub connection, narrowing it for a caller that needs one. */
+export const hasGithub = (deployment: Deployment): deployment is GithubDeployment => !!deployment.github && !!deployment.repository
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
 /** Resolve a command name or absolute path to an executable file, ignoring the worker shim directory. */
+/**
+ * Resolve a command name or absolute path to an executable file, ignoring the worker shim directory.
+ *
+ * A bare name is searched on `PATH` with `PATHEXT` on Windows, so a deployment may point at `gh-agent.cmd`; POSIX keeps
+ * its single-extension lookup. See `infra/process.ts` for those rules.
+ */
 export function executable(name: string, path: string, exclude?: string): string {
-  if (name.includes('/') && !isAbsolute(name)) throw new Error(`${name} must be a command name or an absolute path`)
-  const candidates = isAbsolute(name) ? [name] : path.split(delimiter).filter(dir => isAbsolute(dir) && !(exclude && sameDirectory(dir, exclude))).map(dir => join(dir, name))
-  for (const candidate of candidates) {
-    try { if (statSync(candidate).isFile()) { accessSync(candidate, constants.X_OK); return candidate } }
-    catch { /* Not an executable file here; try the next PATH directory. */ }
-  }
-  throw new Error(`${name} is not an executable file${isAbsolute(name) ? '' : ' on PATH'}`)
+  return resolveProgram(name, { path, exclude })
 }
 
 export type Probe = (argv: string[]) => Promise<string>
-/** Run startup checks through DSH's worker subprocess service with worker shims removed from PATH so a `gh` wrapper script reaches the real binary. */
+/**
+ * Run startup checks through DSH's worker subprocess service with worker shims removed from `PATH`, so a `gh` wrapper
+ * script reaches the real binary instead of the shim that calls it.
+ *
+ * The `PATH` is supplied through the spawn environment rather than an `env` program, which Windows does not have.
+ */
 export function workerProbe(subprocess: SubprocessRuntime, stateDir: string, cwd: string, signal: AbortSignal): Probe {
-  const path = withoutDirectory(process.env.PATH ?? '', workerBin(stateDir))
-  return argv => runAsWorker(subprocess, ['env', `PATH=${path}`, ...argv], cwd, AbortSignal.any([signal, AbortSignal.timeout(60_000)]))
+  const path = withoutDirectory(pathOf(process.env), workerBin(stateDir))
+  return argv => runAsWorker(subprocess, argv, cwd, AbortSignal.any([signal, AbortSignal.timeout(60_000)]), { PATH: path })
 }
 
 const GithubUser = z.object({ login: z.string().regex(/^[A-Za-z0-9-]+$/), id: z.number().int().positive() })
@@ -83,11 +105,18 @@ function parsed<T>(schema: z.ZodType<T>, text: string): T | undefined {
   const result = schema.safeParse(value)
   return result.success ? result.data : undefined
 }
-/** Verify the agent's GitHub CLI identity and push access to the configured repository. */
+/**
+ * Verify the agent's GitHub CLI identity and push access to the configured repository.
+ *
+ * A Source that names no repository and no CLI leaves GitHub out, so a deployment can run over its other Sources alone;
+ * that is what lets the `dsh` Source work on a machine with no GitHub account at all.
+ */
 export async function resolveDeployment(machine: Machine, github: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<Deployment> {
   const { stateDir } = machine
   const accounts = GithubAccountsSchema.parse(github ?? {})
   const remote = accounts.repository
+  // Nothing configured is a deliberate choice, not a missing step; a half-configured pair is still a problem.
+  if (!remote && !accounts.cli) return { ...machine, repository: '' }
   if (!remote) throw new SetupError('repositoryUnset')
   if (!accounts.cli) throw new SetupError('agentCliUnset')
   let cli: string
@@ -117,7 +146,8 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   const fail = (error: unknown): never => { throw error instanceof SetupError ? error : new SetupError('feishuCliFailed', { output: reason(error) }) }
   let cli = ''
   try { cli = executable(name, path, workerBin(machine.stateDir)) } catch (error) { fail(error) }
-  const run = (...args: string[]): Promise<string> => probe(['env', 'LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1', 'LARKSUITE_CLI_NO_SKILLS_NOTIFIER=1', cli, ...args]).catch(fail)
+  // The notifier variables travel through the probe's environment, because Windows has no `env` program.
+  const run = (...args: string[]): Promise<string> => probe([cli, ...args]).catch(fail)
   const text = await run('auth', 'status')
   const status = parsed(AuthStatus, text.slice(text.indexOf('{')))
   if (!status) return fail(new SetupError('feishuNoApp'))
@@ -129,3 +159,6 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   if (!info) return fail(new SetupError('feishuNoBot'))
   return { cli, appId: status.appId, brand: status.brand, botId: info.bot.open_id, name: info.bot.app_name }
 }
+
+
+

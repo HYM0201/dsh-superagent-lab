@@ -3,7 +3,9 @@ import { execFile } from 'node:child_process'
 import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { UserError } from '../core/index.ts'
 import type { Deployment } from '../deployment.ts'
+import { isWindows, mergeEnv, spawnArgv } from './process.ts'
 
 const exec = promisify(execFile)
 const TIMEOUT_MS = 90_000
@@ -65,15 +67,31 @@ export class Commands {
   get deployment(): Deployment { return this.resolved() }
   get repository(): string { return this.deployment.repository }
   withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
+  /**
+   * Runs one command under the deployment's accounts.
+   *
+   * The program and its arguments go through `spawnArgv`, so a deployment's `.cmd` wrapper and a `.ps1` run on Windows
+   * where `CreateProcess` would otherwise refuse them; POSIX passes them through unchanged.
+   */
   async run(program: string, args: string[], cwd?: string): Promise<string> {
+    const env = mergeEnv(process.env, { ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1',
+      LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' }) as Record<string, string>
+    const [file = program, ...rest] = spawnArgv(program, args, env)
     try {
-      const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
-        env: { ...process.env, ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
+      const { stdout } = await exec(file, rest, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env,
+        // The adaptation already produced one command line for `cmd /s /c`; Node must not quote it again.
+        windowsVerbatimArguments: isWindows })
       return stdout
     } catch (error) { throw commandError(error, program) }
   }
+  /** The agent's GitHub CLI, or an error naming the missing connection: a GitHub call has no meaning without one. */
+  private get agentCli(): string {
+    const github = this.deployment.github
+    if (!github) throw new UserError('githubNeeded')
+    return github.cli
+  }
   /** Runs the agent's GitHub CLI and parses its JSON output; callers should prefer `api`, which is restricted to the configured repository and validates output. */
-  async gh<T>(args: string[]): Promise<T> { return JSON.parse(await this.run(this.deployment.github.cli, args)) as T }
+  async gh<T>(args: string[]): Promise<T> { return JSON.parse(await this.run(this.agentCli, args)) as T }
   /**
    * Calls the GitHub API on a path within the configured repository, validating JSON output when a schema is provided
    * or returning raw CLI output (such as raw files or `--include` headers) when omitted.
@@ -82,7 +100,7 @@ export class Commands {
   async api<T>(schema: z.ZodType<T>, path: string, ...flags: string[]): Promise<T>
   async api(path: string, ...flags: string[]): Promise<string>
   async api<T>(schema: z.ZodType<T> | string, ...rest: string[]): Promise<T | string> {
-    if (typeof schema === 'string') return this.run(this.deployment.github.cli, ['api', this.path(schema), ...rest])
+    if (typeof schema === 'string') return this.run(this.agentCli, ['api', this.path(schema), ...rest])
     const [path = '', ...flags] = rest
     return schema.parse(await this.gh(['api', this.path(path), ...flags]))
   }
