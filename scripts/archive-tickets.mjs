@@ -125,14 +125,17 @@ function directoryState(path) {
  * Where a Ticket directory should go, or why it cannot go there.
  * The containment check keeps a bad or stale `execution.directory` from renaming something unrelated to the root.
  */
-function destination(root, directory) {
+function destination(root, directory, id) {
   if (typeof directory !== 'string' || directory === '') return { problem: 'no directory recorded' }
   if (!isAbsolute(directory)) return { problem: 'directory is not absolute' }
   const source = resolve(directory)
   if (!within(root, source)) return { problem: 'directory is outside the execution root' }
   const archive = join(root, ARCHIVE)
   if (source === archive || within(archive, source)) return { problem: 'already archived' }
-  return { source, target: join(archive, basename(source)) }
+  // Two Tickets may share a directory name. Suffixing the Ticket id keeps a repeat run moving them instead
+  // of skipping the second one forever, which is what "target exists" did before.
+  const target = join(archive, basename(source))
+  return { source, target, alternate: join(archive, `${basename(source)}-${String(id ?? '').slice(0, 8)}`) }
 }
 
 function run({ dryRun, days, root, database }) {
@@ -149,7 +152,7 @@ function run({ dryRun, days, root, database }) {
   }
 
   for (const ticket of tickets) {
-    const plan = destination(root, ticket.directory)
+    const plan = destination(root, ticket.directory, ticket.id)
     const label = plan.source ?? ticket.directory ?? `ticket ${ticket.id}`
     if (plan.problem) {
       skip(label, plan.problem)
@@ -160,26 +163,29 @@ function run({ dryRun, days, root, database }) {
       skip(plan.source, state === 'missing' ? 'directory missing' : 'not a directory')
       continue
     }
-    if (existsSync(plan.target) || planned.has(plan.target)) {
+    // A name already in the archive belongs to another Ticket, so the id keeps both on record rather than skipping one.
+    let target = plan.target
+    if (existsSync(target) || planned.has(target)) target = plan.alternate
+    if (existsSync(target) || planned.has(target)) {
       skip(plan.source, 'target exists')
       continue
     }
-    planned.add(plan.target)
+    planned.add(target)
     if (!dryRun) {
       try {
         mkdirSync(archive, { recursive: true })
         // Rename, never copy: the archive is on the same volume and a partial copy would be worse than a skip.
-        renameSync(plan.source, plan.target)
+        renameSync(plan.source, target)
       } catch (error) {
         skip(plan.source, `rename failed: ${reason(error)}`)
         continue
       }
     }
-    console.log(`move ${plan.source} -> ${plan.target}`)
+    console.log(`move ${plan.source} -> ${target}`)
     moved += 1
   }
-  console.log(`scanned=${tickets.length} moved=${moved} skipped=${skipped}`)
-}
+
+  }
 
 try {
   const options = parseArgs(process.argv.slice(2))
