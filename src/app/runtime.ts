@@ -246,7 +246,7 @@ export class Runtime extends Service implements SourceHost {
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
       checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
-      modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: () => this.watchdogView() }
+      modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: query => this.watchdogView(query) }
   }
   /**
    * The progress diagnoses worth a person's attention.
