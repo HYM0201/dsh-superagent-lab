@@ -73,3 +73,13 @@ it('rejects an option it does not know, and a --days that is not a whole number'
   expect(parseArgs([])).toMatchObject({ dryRun: false, days: 3 })
   expect(parseArgs(['--dry-run', '--days', '0'])).toMatchObject({ dryRun: true, days: 0 })
 })
+
+it('fails instead of reporting a clean sweep when --root and the database describe different deployments', () => {
+  // Every Ticket outside the root is a wrong invocation: the sweep moved nothing and would otherwise exit 0, which reads
+  // as "nothing to do" rather than "pointed at the wrong tree".
+  const work = join(root, 'work')
+  mkdirSync(join(work, 'ticket'), { recursive: true })
+  const database = seeded([{ id: 'dddddddd33', directory: join(work, 'ticket') }])
+  const elsewhere = join(root, 'somewhere-else')
+  expect(() => run({ dryRun: true, days: 1, root: elsewhere, database })).toThrow('point --root and --database at the same deployment')
+})

@@ -147,8 +147,10 @@ export function run({ dryRun, days, root, database }) {
   const planned = new Set()
   let moved = 0
   let skipped = 0
+  let rootMismatch = 0
   const skip = (label, problem) => {
     skipped += 1
+    if (problem === `directory is outside the execution root`) rootMismatch += 1
     console.log(`skip ${label} (${problem})`)
   }
 
@@ -185,6 +187,13 @@ export function run({ dryRun, days, root, database }) {
     console.log(`move ${plan.source} -> ${target}`)
     moved += 1
   }
+
+  // A sweep where every Ticket was skipped for the same root mismatch means --root and the database describe
+  // different deployments: that is a wrong invocation, not a finished sweep, so it fails rather than reporting success.
+  if (moved === 0 && skipped === tickets.length && tickets.length > 0 && rootMismatch > 0) {
+    throw new UsageError(`every Ticket was outside ${root}; point --root and --database at the same deployment`)
+  }
+  console.log(`scanned=${tickets.length} moved=${moved} skipped=${skipped}`)
 
   }
 
