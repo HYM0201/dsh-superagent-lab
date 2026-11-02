@@ -140,3 +140,18 @@ const db = new DatabaseSync('E:\\dsh\\state\\superagent\\orchestrator.sqlite', {
 **关键 KV**：`settings-revision`、`settings-version:<n>`、`dsh-cursor:<sessionId>`
 
 **注意**：不传 `readOnly` 会合并 WAL，可能改到运行中服务的状态。
+
+## 13. PowerShell 里 `node -e "..."` 的引号会把参数切成垃圾文件
+
+```powershell
+node -e "import('./x.mjs').then(m=>console.log('exports:',Object.keys(m)))"
+# → 生成一个名为 `console.log('exports` 的 0 字节文件
+```
+
+PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参数。
+
+**判断方式**：`git status` 出现 `??` 奇怪名字。
+
+**正确做法**：临时脚本写文件再跑，跑完删掉。别在 PowerShell 里用 `node -e` 拼复杂 JS。
+
+今晚这个错犯了三次（`tmp-*.cjs` 那批就是这么来的）。
