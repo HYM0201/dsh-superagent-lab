@@ -15,7 +15,13 @@ param(
     [int]$TimeoutSec = 180,
     # How long an existing node process may take to claim the port before it is treated as an orphan.
     [int]$GraceSeconds = 120,
-    [string]$Profile = 'superagent'
+    [string]$Profile = 'superagent',
+    # Return as soon as the process is created, instead of waiting for it to answer the management API.
+    #
+    # Waiting is the right default: a caller wants to know the deployment is up, and it catches a startup that hangs.
+    # A caller that starts the service and then polls it itself — a test, or an agent driving the panel — cannot afford
+    # to be blocked for up to `TimeoutSec`, and `-NoWait` is how it says so.
+    [switch]$NoWait
 )
 $ErrorActionPreference = 'Stop'
 $DshExe = Join-Path $env:APPDATA 'npm\dsh.cmd'
@@ -94,6 +100,11 @@ if ($null -eq $created -or $created.ReturnValue -ne 0) {
     exit 1
 }
 $created.ProcessId | Out-File -Encoding ascii (Join-Path $State 'service.pid')
+
+if ($NoWait) {
+    Write-Output ("spawned pid={0}; log={1}" -f $created.ProcessId, $out)
+    exit 0
+}
 
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 while ((Get-Date) -lt $deadline) {

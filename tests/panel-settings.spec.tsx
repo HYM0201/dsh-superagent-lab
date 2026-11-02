@@ -29,8 +29,10 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   await click(zh['mode.auto'])
   await type(field<HTMLInputElement>(zh.evalTimeout), '180')
-  const [provider, model] = all('.dt-model input')
-  await type(provider as HTMLInputElement, 'worker-provider'); await type(model as HTMLInputElement, 'worker-model')
+  // The model fields are selects, so the catalog's own values are chosen rather than typed; each one keeps the value
+  // it was given even when the catalog does not list it, which is what a deployment whose provider is unreadable needs.
+  const [provider, model] = all('.dt-model select')
+  await type(provider as HTMLSelectElement, 'worker-provider'); await type(model as HTMLSelectElement, 'worker-model')
   await click(zh.save)
   expect(server.settings.eval).toEqual({ mode: 'auto', timeoutSeconds: 180, model: { provider: 'worker-provider', model: 'worker-model' },
     watch: { activitySeconds: 600, evidenceSeconds: 1_200, queueSeconds: 300 } })
@@ -49,10 +51,12 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await click('DSH_SUPERAGENT_DIR')
   expect(field<HTMLTextAreaElement>(zh.prepareCommand).value).toBe('git worktree add "$DSH_SUPERAGENT_DIR"')
   await type(field<HTMLInputElement>(zh.blockedCommands), 'gh-personal  gh.other')
-  const [workerProvider, workerModel, effort] = all('.dt-model input')
-  await type(workerProvider as HTMLInputElement, 'worker-provider'); await type(workerModel as HTMLInputElement,
-    'worker-model'); await type(effort as HTMLInputElement, 'high')
-  expect([...document.querySelectorAll('#dt-worker-model-efforts option')].map(option => option.getAttribute('value'))).toEqual(['high'])
+  const [workerProvider, workerModel, effort] = all('.dt-model select')
+  await type(workerProvider as HTMLSelectElement, 'worker-provider'); await type(workerModel as HTMLSelectElement,
+    'worker-model'); await type(effort as HTMLSelectElement, 'high')
+  // The effort select holds exactly what the chosen model declares, which is how a wrong effort is caught before a save
+  // instead of by a refused one. The empty option is the "use the model's default" choice.
+  expect([...(effort as HTMLSelectElement).options].map(option => option.value)).toEqual(['', 'high'])
   await click(zh.save)
   expect(server.settings.executor).toEqual({ maxWorkers: 5, shell: 'auto', directory: '/srv/work',
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',

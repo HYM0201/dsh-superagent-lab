@@ -79,27 +79,35 @@ export function ModelField({ id, value, onChange }: { id: string; value: RoleMod
     const { provider, model, effort } = { ...current, ...next }
     onChange(provider.trim() || model.trim() || effort.trim() ? { provider, model, ...effort ? { reasoningEffort: effort } : {} } : null)
   }
-  const models = catalog?.groups.find(group => group.id === current.provider.trim())?.models ?? []
+  const groups = catalog?.groups ?? []
+  // A provider the catalog no longer lists stays selectable, so a deployment whose provider is temporarily unreadable
+  // keeps its saved value instead of being silently reset by a dropdown that cannot show it.
+  const providers = [...new Set([...groups.map(group => group.id), ...current.provider.trim() ? [current.provider
+    .trim()] : []])]
+  const models = groups.find(group => group.id === current.provider.trim())?.models ?? []
+  const efforts = models.find(model => model.id === current.model.trim())?.reasoning?.efforts ?? []
   const fallback = catalog?.default
-  const input = (name: keyof typeof current, label: string, placeholder: string) => <Field label={label}>
-    <Input list={`${id}-${name}s`} spellCheck={false} placeholder={placeholder} value={current[name]}
-      onChange={event => set({ [name]: event.target.value })} />
-  </Field>
+  /** One select, with the current value kept as an option when the catalog does not offer it. */
+  const pick = (name: keyof typeof current, label: string, inherit: string, options: { id: string; name: string }[]) => {
+    const kept = current[name].trim()
+    const listed = options.some(option => option.id === kept)
+    return <Field label={label}>
+      <select className="dt-select" value={kept} onChange={event => set({ [name]: event.target.value })} aria-label={`${id}-${name}`}>
+        <option value="">{inherit}</option>
+        {kept && !listed ? <option value={kept}>{kept}</option> : null}
+        {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
+    </Field>
+  }
   return <div className="dt-model">
     <Hint>{fallback ? t('defaultModel', { model: `${fallback.provider} / ${fallback.model}${fallback.reasoningEffort
       ? ` · ${fallback.reasoningEffort}` : ''}` }) : t('defaultModelUnavailable')}</Hint>
     {error && <p className="dt-error">{t('modelCatalogError', { error })}</p>}
     <div className="dt-grid3">
-      {input('provider', t('modelProvider'), t('modelInherit'))}{input('model', t('modelName'), t('modelInherit'))}{input('effort',
-        t('modelEffort'), t('modelEffortDefault'))}
+      {pick('provider', t('modelProvider'), t('modelInherit'), groups.map(group => ({ id: group.id, name: group.name })))}
+      {pick('model', t('modelName'), t('modelInherit'), models.map(model => ({ id: model.id, name: model.name })))}
+      {pick('effort', t('modelEffort'), t('modelEffortDefault'), efforts.map(effort => ({ id: effort.id, name: effort.name })))}
     </div>
-    <datalist id={`${id}-providers`}>{catalog?.groups.map(group => <option key={group.id}
-      value={group.id}>{group.name}</option>)}</datalist>
-    <datalist id={`${id}-models`}>{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
-    <datalist id={`${id}-efforts`}>
-      {(models.find(model => model.id === current.model.trim())?.reasoning?.efforts ?? []).map(effort => <option key={effort.id}
-        value={effort.id}>{effort.name}</option>)}
-    </datalist>
   </div>
 }
 
