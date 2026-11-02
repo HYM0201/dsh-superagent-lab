@@ -64,3 +64,62 @@ describe('choosing the model a ticket runs on', () => {
     expect(resolve).toHaveBeenCalledWith({ provider: 'p', model: 'm', reasoningEffort: 'high' })
   })
 })
+
+describe('the route this deployment actually configured', () => {
+  // The four kinds as they are set here, with each candidate reachable. This is the end-to-end property the feature
+  // exists for: a Ticket's kind alone decides which model its worker runs on, and no kind shares another's picks by
+  // accident. The per-branch tests above prove the machinery; this proves the wiring.
+  const configured = SettingsSchema.parse({ executor: { model: main, route: {
+    code: [{ provider: 'qwen-token-plan-cn', model: 'kimi-k2.7-code', reasoningEffort: 'high' },
+      { provider: 'minimax', model: 'MiniMax-M3.1-Flash', reasoningEffort: 'high' },
+      { provider: 'trae', model: 'glm-5.3-flash' }],
+    writer: [{ provider: 'trae', model: 'glm-5.3-flash' }, { provider: 'qwen-token-plan-cn', model: 'kimi-k2.6' }],
+    research: [{ provider: 'qwen-token-plan-cn', model: 'kimi-k2.6' },
+      { provider: 'minimax', model: 'MiniMax-M3.1-Flash', reasoningEffort: 'xhigh' }],
+    ops: [],
+  } } })
+  const reachable = ['qwen-token-plan-cn/kimi-k2.7-code', 'minimax/MiniMax-M3.1-Flash',
+    'trae/glm-5.3-flash', 'qwen-token-plan-cn/kimi-k2.6']
+
+  it('sends each kind to its own model, and ops to the main one', async () => {
+    const resolve = resolver(reachable)
+    const choices = {} as Record<string, Awaited<ReturnType<typeof chooseWorkerModel>>>
+    for (const kind of ['code', 'writer', 'research', 'ops'] as const) {
+      choices[kind] = await chooseWorkerModel(configured.executor.route, kind, resolve, main)
+    }
+    expect(choices.code!.model).toMatchObject({ provider: 'qwen-token-plan-cn', model: 'kimi-k2.7-code' })
+    expect(choices.writer!.model).toMatchObject({ provider: 'trae', model: 'glm-5.3-flash' })
+    expect(choices.research!.model).toMatchObject({ provider: 'qwen-token-plan-cn', model: 'kimi-k2.6' })
+    // ops names no candidates, so it stays on the main model rather than borrowing another kind's.
+    expect(choices.ops).toMatchObject({ source: 'main', model: main })
+    expect(choices.ops!.model).not.toMatchObject(choices.code!.model)
+  })
+  it('keeps every kind distinct, so no two kinds resolve to one candidate by accident', async () => {
+    const resolve = resolver(reachable)
+    const models = []
+    for (const kind of ['code', 'writer', 'research'] as const) {
+      models.push((await chooseWorkerModel(configured.executor.route, kind, resolve, main)).model)
+    }
+    const distinct = new Set(models.map(model => `${model.provider}/${model.model}`))
+    expect(distinct.size).toBe(3)
+  })
+  it('falls back to the main model for every kind when nothing is reachable', async () => {
+    // A deployment whose channels changed must still finish Tickets; a refusal finishes nothing.
+    const resolve = resolver([])
+    for (const kind of ['code', 'writer', 'research', 'ops'] as const) {
+      const choice = await chooseWorkerModel(configured.executor.route, kind, resolve, main)
+      expect(choice.model, kind).toEqual(main)
+      expect(choice.source, kind).toBe('main')
+    }
+  })
+  it('walks past an unreachable first candidate rather than failing the Ticket', async () => {
+    // Exactly this deployment's situation for code: kimi is listed first, and whether this channel serves it changes.
+    const resolve = resolver(['minimax/MiniMax-M3.1-Flash'])
+    const choice = await chooseWorkerModel(configured.executor.route, 'code', resolve, main)
+    // The resolver answers with what the provider accepted; the candidate's own effort is what it was asked for, which
+    // the per-branch test above already pins. Here the point is only that it walked past the first candidate.
+    expect(choice).toMatchObject({ source: 'route', candidate: 1,
+      model: { provider: 'minimax', model: 'MiniMax-M3.1-Flash' } })
+    expect(choice.skipped.map(entry => entry.candidate.model)).toEqual(['kimi-k2.7-code'])
+  })
+})
