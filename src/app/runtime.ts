@@ -30,7 +30,7 @@ import { TextCache } from './cache.ts'
 import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
 import { registerHttp, type HttpHost, type WatchdogNotices, type WatchdogView } from './http.ts'
-import { alertAction, alertRecord } from './alert.ts'
+import { alertAction, alertRecord, isConcern } from './alert.ts'
 import { namedModels } from './model-watch.ts'
 import { reviewModelFn, reviewRoute } from './review-model.ts'
 import { reviewSuspects } from './review-suspects.ts'
@@ -50,7 +50,7 @@ import { sourceContextOf, type SourceContextDeps } from './source-context.ts'
 import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
 import { watchModels } from './model-watch.ts'
-import { diagnoseAll } from './progress-watch.ts'
+import { diagnoseAll, type ProgressEntry } from './progress-watch.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 
@@ -314,6 +314,18 @@ export class Runtime extends Service implements SourceHost {
       else if (action.kind === 'cleared') cleared.push({ ticketId: ticket.id, previous: action.previous, heldMs: action.heldMs })
       else repeated.push({ ticketId: ticket.id, status: entry.status, rounds: action.rounds, heldMs: action.heldMs })
       this.store.set(KV.runtime.alert(ticket.id), alertRecord(entry, previous, now))
+    }
+    // A Ticket that ended is not open any more, so the loop above can never see it clear. Its last concern is cleared
+    // here and the record removed: a resolved Ticket has nothing left to watch, and leaving the record behind would
+    // keep a concern alive in the store after the work was done — which is what "merged" was, measured.
+    for (const key of this.store.keys(KV.runtime.alert)) {
+      const ticketId = String(key).slice(KV.runtime.alert.prefix.length)
+      const previous = this.store.get(KV.runtime.alert(ticketId))
+      if (!previous || !isConcern(previous.status as ProgressEntry['status'])) { this.store.delete(KV.runtime.alert(ticketId)); continue }
+      const ticket = this.store.tickets.get(ticketId)
+      if (ticket && !ticket.ended) continue
+      cleared.push({ ticketId, previous: previous.status, heldMs: Math.max(0, now - Date.parse(previous.since)) })
+      this.store.delete(KV.runtime.alert(ticketId))
     }
     return { checkedAt: view.checkedAt, windows: view.windows, raised, cleared, changed, repeated,
       ...(view.review ? { review: view.review } : {}) }
