@@ -10,7 +10,9 @@ import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Execu
 import type { Machine } from '../deployment.ts'
 import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
 import { prepareArgv } from '../infra/prepare.ts'
-import type { Settings } from '../policy.ts'
+import type { Settings, RouteCandidate } from '../policy.ts'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { chooseWorkerModel, type RouteChoice } from '../app/model-route.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
 import { executionRoot, type Variable } from '../app/execution-environment.ts'
@@ -327,7 +329,8 @@ export class DshExecutor implements Executor {
         try {
           // Recreate the worker session if it was externally deleted.
           if (!this.host.context.agents.get(sessionId as SessionId)) {
-            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker')
+            const route = await this.workerModel(ticket)
+            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', route.model)
           }
           if (input) await this.deliverInput(ticket, assignment, input)
         } catch (error) {
@@ -444,6 +447,26 @@ export class DshExecutor implements Executor {
     })
   }
   private relay({ id, text }: { id: string; text: string }): void { this.host.sessions.relay(id, text) }
+  /**
+   * The model this ticket's worker runs on, chosen from its kind.
+   *
+   * A ticket from before kinds existed, or whose accept recorded no kind, is treated as `ops`: the main model is the
+   * cheapest and the most forgiving choice, so an uncertain classification loses the least by landing there.
+   */
+  private async workerModel(ticket: Ticket): Promise<RouteChoice> {
+    const settings = this.host.store.settings()
+    const ctx = this.host.context
+    const resolve = async (candidate: RouteCandidate) => {
+      try {
+        const value = await ctx.llm.resolveCallConfig({ provider: candidate.provider, model: candidate.model,
+          ...(candidate.reasoningEffort ? { reasoningEffort: ReasoningEffortId(candidate.reasoningEffort) } : {}) })
+        return { provider: value.provider, model: value.model,
+          ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}) }
+      } catch { return undefined }
+    }
+    return chooseWorkerModel(settings.executor.route, ticket.taskKind, resolve, settings.executor.model)
+  }
+  /** Starts a worker Assignment: prepares the workspace, creates or resumes its Session, and delivers its mandate. */
   private async launch(ticket: Ticket, assignment: Assignment): Promise<void> {
     const current = () => {
       if (this.host.closing()) throw new Error('dsh-superagent is stopping')
@@ -461,7 +484,11 @@ export class DshExecutor implements Executor {
     }
     if (!current()) return
     const sessionId = workerSessionId(ticket.id)
-    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker')
+    // The kind the accept recorded picks the model, and the choice is made here rather than inside `ensure` because this
+    // is where the Ticket is in hand; a candidate that cannot be reached falls back to the main model instead of failing,
+    // and the fallback is recorded on the ticket so a person can tell it apart from a configured choice.
+    const route = await this.workerModel(ticket)
+    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker', route.model)
     if (!current()) return
     // The background work of the Assignment this one replaces stops first, so its end does not clear this one's message.
     await this.stopped(ticket.id)

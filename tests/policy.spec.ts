@@ -255,7 +255,9 @@ describe('settings migration', () => {
       policy: { rules: [], sources: { feishu: { allowed: [{ id: MEMBER, name: 'A' }], admission: {} }, github: { allowed: [{ id: 'a' }], admission: {} } } },
       eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' },
         watch: { activitySeconds: 600, evidenceSeconds: 1_200, queueSeconds: 300 } },
-      executor: { model: null, maxWorkers: 5, directory: '', prepare: '', shell: 'auto', blockedCommands: [] },
+      executor: { model: null, maxWorkers: 5, directory: '', prepare: '', shell: 'auto', blockedCommands: [],
+        // A migration of settings written before routes existed lands on an empty route, so every kind runs on the main model.
+        route: { code: [], writer: [], research: [], ops: [] } },
     })
     expect(migrateSettings(migrated)).toEqual(migrated)
   })

@@ -31,6 +31,8 @@ export function directionAllowed(value: unknown): value is AdmissionDirection {
 export interface Assessment {
   decision: 'accept' | 'ignore' | 'unavailable'; rule_assessments: RuleAssessment[]; direction: unknown
   title: string; scope: string; reason: string; intent_evidence?: string | null; acknowledgement?: string | null; worktree_name?: string
+  /** The kind of work, which selects the worker's model; absent is treated as `ops`. */
+  task_kind?: 'code' | 'writer' | 'research' | 'ops' | null
 }
 /**
  * Validate an assessment against enabled rules and convert it into an engine `AssessmentOutcome`.
@@ -58,7 +60,10 @@ export function assessmentOutcome(assessment: Assessment, settings: Pick<Setting
     return { kind: 'ignore', audit: { ...audit, would_accept: true, proposal }, reason: { code: 'observed', values: { text: assessment.reason } } }
   }
   return { kind: 'accept', title, scope, reason: assessment.reason, ...(assessment.acknowledgement ? { acknowledgement: assessment.acknowledgement } : {}),
-    rules: matches.map(match => match.rule_id), audit, ...(name ? { name } : {}) }
+    rules: matches.map(match => match.rule_id), audit, ...(name ? { name } : {}),
+    // Carried through as given: an accept that names no kind leaves the field absent, and everything downstream reads
+    // that as `ops`. Requiring it here would fail every accept from a prompt that has not learned the field yet.
+    ...(assessment.task_kind ? { taskKind: assessment.task_kind } : {}) }
 }
 const DEFAULT_RULES = [
   { id: 'copy', name: 'Copy fixes', enabled: true, instruction: 'Explicit requests to correct a typo, wording, punctuation or existing translation. Preserve product promises and business meaning.' },
@@ -103,9 +108,29 @@ export const EvalConfigSchema = z.object({
 }).strict()
 const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => name !== '.' && name !== '..', 'Not a command name')
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)
+/**
+ * One candidate a task kind prefers, tried in order until one is usable.
+ *
+ * `reasoningEffort` is optional and treated as advisory: a model that does not offer it falls back to that model's own
+ * default rather than failing, because the providers here disagree on the names — one offers `on`/`none`, another
+ * `light`/`balanced`/`deep`, a third `low`…`max`.
+ */
+export const RouteCandidateSchema = z.object({ provider: z.string().trim().min(1), model: z.string().trim().min(1),
+  reasoningEffort: z.string().trim().min(1).optional() }).strict()
+export type RouteCandidate = z.infer<typeof RouteCandidateSchema>
+/** Which kinds go to which models; a kind that names nothing, or whose candidates are all unusable, runs on the main model. */
+export const RouteSchema = z.object({
+  code: z.array(RouteCandidateSchema).max(LIMITS.routeCandidates).default([]),
+  writer: z.array(RouteCandidateSchema).max(LIMITS.routeCandidates).default([]),
+  research: z.array(RouteCandidateSchema).max(LIMITS.routeCandidates).default([]),
+  ops: z.array(RouteCandidateSchema).max(LIMITS.routeCandidates).default([]),
+}).strict().default(() => ({ code: [], writer: [], research: [], ops: [] }))
+export type Route = z.infer<typeof RouteSchema>
 /** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
 export const ExecutorConfigSchema = z.object({
   model: RoleModelSchema.nullable().default(null),
+  /** Per-kind candidates, tried in order before falling back to `model`. */
+  route: RouteSchema,
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
   directory: z.string().trim().refine(path => path === '' || path.startsWith('/'), 'An absolute path, or empty for <stateDir>/work').default(''),
   prepare: z.string().max(LIMITS.prepareCommand).default(''),

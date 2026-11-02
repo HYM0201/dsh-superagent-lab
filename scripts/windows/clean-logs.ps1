@@ -20,7 +20,7 @@
 param(
     [string]$Logs = 'E:\dsh\logs',
     # Files whose name matches one of these are logs. Anything else in the directory is left alone.
-    [string[]]$Pattern = @('superagent-*.out.log', 'superagent-*.err.log', 'watchdog.log', '*.trace.log'),
+    [string[]]$Pattern = @('superagent-*.out.log', 'superagent-*.err.log', 'superagent.log', 'watchdog.log', '*.trace.log'),
     [int]$KeepDays = 7,
     [int]$KeepCount = 20,
     [long]$MaxBytes = 10 * 1024 * 1024,

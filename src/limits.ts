@@ -5,6 +5,9 @@ export const LIMITS = {
   evalTimeoutSeconds: { min: 30, max: 600 },
   maxWorkers: { min: 1, max: 16 },
   prepareCommand: 4000,
+  // Enough to name a first choice, a cross-provider equivalent, and a second provider's version of the same model,
+  // which is what a route needs to survive a channel change without editing it.
+  routeCandidates: 6,
   promptMaxChars: { min: 1000, max: 1_000_000 },
   admissionContextMaxPages: { min: 1, max: 100 },
   admissionContextTimeoutMs: { min: 1, max: 90_000 },

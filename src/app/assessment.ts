@@ -18,6 +18,16 @@ import type { Effects } from './effects.ts'
 /** Schema for a short lowercase kebab-case English ticket worktree name (1–4 words, at most 32 characters). */
 export const WorktreeNameSchema = z.string().max(32).regex(/^[a-z]+(?:-[a-z0-9]+){0,3}$/, 'Use 1–4 short English words in lowercase kebab-case, at most 32 characters').describe('Meaningful short English ticket name, e.g. fix-plan-color. Translate Chinese titles into English; no Chinese, pinyin or generic ticket names. 1–4 lowercase words in kebab-case, at most 32 characters.')
 /** Schema for the main Session's proactive candidate assessment decision (`orchestrator_eval_decide`). */
+/**
+ * The kind of work an accepted ticket holds, which decides the model its worker runs on.
+ *
+ * `ops` is the default because it is the cheapest and the most forgiving: a mechanical change done by the main model costs
+ * little, while a code change sent to the wrong model wastes a whole ticket. An uncertain classification therefore falls
+ * to the case that loses least.
+ */
+export const TaskKindSchema = z.enum(['code', 'writer', 'research', 'ops'])
+export type TaskKind = z.infer<typeof TaskKindSchema>
+
 export const AssessmentSchema = z.object({
   decision: z.enum(['accept', 'ignore', 'unavailable']),
   rule_assessments: z.array(RuleAssessmentSchema)
@@ -26,6 +36,8 @@ export const AssessmentSchema = z.object({
   direction: AdmissionDirectionSchema.describe('Required for every decision.'),
   title: z.string().min(1).max(160),
   worktree_name: WorktreeNameSchema.optional(),
+  // Required for an accept and absent otherwise, because only accepted work reaches a worker whose model this selects.
+  task_kind: TaskKindSchema.optional().describe('For acceptance: code, writer, research, or ops.'),
   scope: z.string().max(1500),
   intent_evidence: z.string().trim().min(1).max(700).nullish().describe('For acceptance: the quotes that establish the three facts.'),
   acknowledgement: AcknowledgementSchema.nullish().describe('For acceptance: one sentence in the source language, posted as a reply to the trigger; omit only when a matched rule asks for silence.'),

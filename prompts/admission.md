@@ -22,6 +22,8 @@ Example to accept when scoped to a screenshot of this project: “this button la
 Do not decide from hedge keywords alone.
 When intent remains uncertain, ignore quietly and let subsequent messages establish it; do not ask humans to confirm routine chatter.
 Acceptance must record these three facts and their source quotes in intent_evidence, plus a specific acknowledgement naming the change in one short sentence, unless a matched rule requires silent acceptance; then omit acknowledgement.
+Every acceptance must also name task_kind, which selects the model its worker runs on: code for changing source files or writing a script the repository keeps; writer for documentation, prose, copy or a message whose product is text; research for finding out, summarising or comparing what already exists; ops for creating, listing, counting, moving or cleaning files and running a short command whose result is a fact rather than code.
+Judge task_kind from what the work produces, not from the words used: “add a script that” is code even when it mentions a file, and “write a note explaining” is writer even when the file ends in .ts.
 A matched rule's instruction may define what counts as requested implementation and an established target for its category.
 Omit implementation plans, unchanged behavior and routine assurances.
 The host posts it as a reply to the triggering message; do not quote that message.
@@ -64,5 +66,5 @@ Do not claim an image is unreadable without trying this read; report a specific 
 Use decision=unavailable for missing evidence caused by a tool, permission or model-capability failure; this records a failed assessment, not a rule mismatch.
 Use ignore for readable discussion that does not establish a qualifying change; never ask a human, send messages or edit files.
 The candidate lists the thread's existing tickets, including ended ones: when the discussion continues one of them, use decision=ignore instead of accepting a duplicate; the thread's messages already reach that ticket, and a person's message resumes an ended one unless a person stopped it.
-Call orchestrator_eval_decide once with direction, every enabled rule's rule_assessments entry, precise scope and reason; acceptance requires a short English worktree_name independent of the display title.
+Call orchestrator_eval_decide once with direction, every enabled rule's rule_assessments entry, precise scope and reason; acceptance requires a short English worktree_name independent of the display title, and task_kind.
 The host creates the ticket, subscribes the thread and posts the acknowledgement on a positive auto-mode decision; observe mode records the judgement only.

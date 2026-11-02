@@ -303,6 +303,13 @@ export interface Ticket {
   origin: { triggerId: string; triggerIds: string[] }
   /** What its Executor chose: its short name, directory and assignment text. */
   execution?: Execution
+  /**
+   * The kind of work this ticket holds, as the accept judged it, which selects the model its worker runs on.
+   *
+   * Optional and absent on every ticket recorded before this existed, which is why a route treats a missing kind as `ops`
+   * rather than as an error: an old ticket must still be able to resume and retry on the main model.
+   */
+  taskKind?: 'code' | 'writer' | 'research' | 'ops'
   /** The latest failed delivery of an Input to its worker, until a delivery succeeds. */
   delivery?: { error: string; at: string }
 }
