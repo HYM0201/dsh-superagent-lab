@@ -150,6 +150,10 @@ export const ExecutorConfigSchema = z.object({
    * that isolation for one entry: two Tickets then share `DSH_SUPERAGENT_DIR`, so a file one writes is visible to the
    * other and a same-named file overwrites. That trade belongs to the operator, which is why it is a setting rather than
    * a decision made here.
+   *
+   * One consequence is worth knowing before turning it on: `prepare` runs only when the directory does not yet exist,
+   * because an existing directory counts as prepared. Sharing one directory therefore runs it once for the first Ticket
+   * and never again — right for `git worktree add`, wrong for a command meant to run per Ticket, such as `npm ci`.
    */
   shareDirectory: z.boolean().default(false),
 }).strict()

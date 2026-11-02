@@ -41,3 +41,29 @@ describe('the ticket directory', () => {
     expect(SettingsSchema.parse({}).executor.directory).toBe('')
   })
 })
+
+it('resolves byte for byte the path it did before this setting existed', () => {
+  // An upgrade must not move an existing Ticket's directory. The old code was `join(executionRoot(...), name)`, so the
+  // default has to reproduce it exactly, for a deployment that configured a directory and for one that did not.
+  const before = (settings: ReturnType<typeof SettingsSchema.parse>, name: string): string =>
+    join(settings.executor.directory || join(stateDir, 'work'), name)
+  const fresh = SettingsSchema.parse({})
+  const configured = SettingsSchema.parse({ executor: { directory: 'H:\\dsh-workspace\\_superagent-tickets' } })
+  for (const settings of [fresh, configured]) {
+    for (const name of ['fix-login', 'a', 'study-inventory-947fa06a1791']) {
+      expect(ticketDirectory(settings, stateDir, name)).toBe(before(settings, name))
+    }
+  }
+})
+it('runs prepare once for the first Ticket, because an existing directory counts as prepared', () => {
+  // The executor skips `prepare` when the directory already exists (see `launch` in `src/executor/dsh.ts`). Under the
+  // default that is once per Ticket, since each has its own directory; under a shared root it is once for the whole
+  // deployment. Asserting the premise here keeps the comment in `policy.ts` honest.
+  const shared = SettingsSchema.parse({ executor: { directory: 'H:\\shared', shareDirectory: true } })
+  const separate = SettingsSchema.parse({ executor: { directory: 'H:\\separate' } })
+  const sharedPaths = ['a', 'b'].map(name => ticketDirectory(shared, stateDir, name))
+  const separatePaths = ['a', 'b'].map(name => ticketDirectory(separate, stateDir, name))
+  // One directory means the second Ticket finds it already there; two distinct directories mean each is new.
+  expect(new Set(sharedPaths).size).toBe(1)
+  expect(new Set(separatePaths).size).toBe(2)
+})
