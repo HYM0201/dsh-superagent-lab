@@ -182,7 +182,6 @@ export class Store implements Repositories {
 
   /** Versioned settings snapshots; the current settings are the snapshot of the latest revision. */
   private readonly settingsVersions = new Versions<SettingsVersion>(this, KV.settings.revision, KV.settings.version)
-  /** Current validated settings. */
   /**
    * The current settings, falling back to defaults when the stored document no longer satisfies the schema.
    *

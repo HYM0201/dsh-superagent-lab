@@ -294,3 +294,14 @@ it('falls back to defaults and reports it when the stored settings no longer sat
   // handle is still open, so a test that forgets this fails on cleanup rather than on what it asserts.
   store.close()
 })
+
+it('parses the empty document the fallback relies on, so the forgiving read cannot become the crash it prevents', () => {
+  // `settings()` falls back to `SettingsSchema.parse({})`. If that call could throw, a tightened rule would turn the
+  // forgiving read into exactly the failure it exists to avoid, so the assumption is asserted rather than assumed.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const settings = SettingsSchema.parse({})
+    expect(settings.executor.directory).toBe('')
+    expect(settings.executor.maxWorkers).toBeGreaterThan(0)
+    expect(settings.eval.watch.activitySeconds).toBeGreaterThan(0)
+  }
+})

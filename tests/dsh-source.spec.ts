@@ -169,14 +169,18 @@ describe('reading a Session', () => {
       { type: 'user/message', seq: 5, time: 14, data: { id: 'm5', content: [{ type: 'text', text: 'curated pages' }], source: { kind: 'plugin:hindsight', form: 'recall' } } },
       // A compaction summary quotes requests the ticket already carried out, so judging it can start that work twice.
       { type: 'user/message', seq: 6, time: 15, data: { id: 'm6', content: [{ type: 'text', text: 'checkpoint: earlier turns' }], source: { kind: 'compact-checkpoint', compactionId: 'c1' } } },
+      // A kind nobody has seen yet is context until proven otherwise: the filter keeps what a person speaks as, so an
+      // unknown kind must not become a request on the day a plugin starts writing one.
+      { type: 'user/message', seq: 7, time: 16, data: { id: 'm7', content: [{ type: 'text', text: 'a kind from the future' }], source: { kind: 'some-plugin-note' } } },
+      // An event with no source at all predates the field; it stays a person's message.
+      { type: 'user/message', seq: 8, time: 17, data: { id: 'm8', content: [{ type: 'text', text: 'an old log line' }] } },
     ]
     const persistence = { open: async () => ({ read: async (offset: number) => ({ events: offset === 0 ? events : [] }),
       [Symbol.asyncDispose]: async () => {} }) }
     const messages = await sessionMessages(persistence as never, 'session-1')
-    // Any kind not named as context stays a person's message, because a plugin that speaks for a person is one this
-    // filter must not swallow.
     expect(messages.map(message => [message.id, message.from]))
-      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'injected'], ['m4', 'injected'], ['m5', 'injected'], ['m6', 'injected']])
+      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'injected'], ['m4', 'injected'], ['m5', 'injected'], ['m6', 'injected'],
+        ['m7', 'injected'], ['m8', 'user']])
   })
 })
 
