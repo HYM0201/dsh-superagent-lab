@@ -85,6 +85,21 @@ export const EvalConfigSchema = z.object({
   mode: z.enum(['off', 'observe', 'auto']).default('observe'),
   timeoutSeconds: z.number().int().min(LIMITS.evalTimeoutSeconds.min).max(LIMITS.evalTimeoutSeconds.max).default(120),
   model: RoleModelSchema.nullable().default(null),
+  /**
+   * How long a silence must last before the watchdog calls it one.
+   *
+   * The defaults suit a machine running a few Tickets with a provider that answers in seconds. A host with a slow local
+   * model, or one that runs long builds, needs larger windows or it will report every healthy Ticket; a host that wants
+   * to exercise the diagnosis needs smaller ones. Both are settings rather than constants for that reason.
+   */
+  watch: z.object({
+    /** Silence with no event at all before a running Ticket becomes `suspect`. */
+    activitySeconds: z.number().int().min(10).max(86_400).default(600),
+    /** Silence with no task evidence before a running Ticket goes to the model review. */
+    evidenceSeconds: z.number().int().min(10).max(86_400).default(1_200),
+    /** How long a pending Assignment may wait for a free slot before the launch itself is called stuck. */
+    queueSeconds: z.number().int().min(10).max(86_400).default(300),
+  }).strict().default(() => ({ activitySeconds: 600, evidenceSeconds: 1_200, queueSeconds: 300 })),
 }).strict()
 const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => name !== '.' && name !== '..', 'Not a command name')
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)

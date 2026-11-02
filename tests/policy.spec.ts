@@ -253,7 +253,8 @@ describe('settings migration', () => {
       paused: true,
       sources: { feishu: feishuSource({ chats: [{ chatId: CHAT, listen: 'mentions' }, { chatId: OBSERVED, listen: 'all' }], directMessages: false }), github: { enabled: true, config: { pollSeconds: 120 } } },
       policy: { rules: [], sources: { feishu: { allowed: [{ id: MEMBER, name: 'A' }], admission: {} }, github: { allowed: [{ id: 'a' }], admission: {} } } },
-      eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' } },
+      eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' },
+        watch: { activitySeconds: 600, evidenceSeconds: 1_200, queueSeconds: 300 } },
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', shell: 'auto', blockedCommands: [] },
     })
     expect(migrateSettings(migrated)).toEqual(migrated)

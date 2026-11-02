@@ -49,7 +49,7 @@ import { sourceContextOf, type SourceContextDeps } from './source-context.ts'
 import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
 import { watchModels } from './model-watch.ts'
-import { diagnoseAll, DEFAULT_WINDOWS } from './progress-watch.ts'
+import { diagnoseAll } from './progress-watch.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 
@@ -263,9 +263,13 @@ export class Runtime extends Service implements SourceHost {
   async watchdogView(query: { review: '0' | '1' } = { review: '0' }): Promise<WatchdogView> {
     const settings = this.store.settings()
     const checkedAt = now()
-    const entries = diagnoseAll({ tickets: this.store.tickets.open(), settings, now: Date.parse(checkedAt), slotFree: this.executor.activeCount() < settings.executor.maxWorkers,
+    // The windows are configurable because the right silence depends on the machine: a host running long builds needs
+    // a wider window or every healthy Ticket is reported, and one exercising the diagnosis needs a narrower one.
+    const windows = { activityMs: settings.eval.watch.activitySeconds * 1_000,
+      evidenceMs: settings.eval.watch.evidenceSeconds * 1_000 }
+    const entries = diagnoseAll({ tickets: this.store.tickets.open(), settings, now: Date.parse(checkedAt),
+      windows, slotFree: this.executor.activeCount() < settings.executor.maxWorkers,
       sessionExists: sessionId => this.ctx.agents.get(sessionId as never) ? true : undefined })
-    const windows = { activityMs: DEFAULT_WINDOWS.activityMs, evidenceMs: DEFAULT_WINDOWS.evidenceMs }
     if (query.review !== '1') return { checkedAt, entries, windows }
     const route = reviewRoute(namedModels(settings).find(named => named.role === 'eval'))
     if (!route) return { checkedAt, entries, windows, review: { verdicts: [], unreviewed: entries.length } }
