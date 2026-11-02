@@ -53,11 +53,17 @@ describe('the review adapter', () => {
       .rejects.toThrow(/without an answer/)
   })
   it('passes the reasoning effort through when the route names one', async () => {
-    const { ctx, seen } = contextOf([{ type: 'finish', reason: { kind: 'normal' } }])
+    const { ctx, seen } = contextOf([{ type: 'text-delta', text: '{"verdict":"unknown","reason":"thin","evidence":[]}' },
+      { type: 'finish', reason: { kind: 'normal' } }])
     await reviewModelFn(ctx, { provider: 'deepseek', model: 'pro', reasoningEffort: 'high' })(request, new AbortController().signal)
     const resolve = seen.resolve as { reasoningEffort?: string }
     // The effort crosses the boundary as the branded id the provider expects, not as the raw string.
     expect(String(resolve.reasoningEffort)).toBe('high')
+  })
+  it('throws when the provider finishes without any text, so an empty answer is never parsed as a verdict', async () => {
+    const { ctx } = contextOf([{ type: 'finish', reason: { kind: 'normal' } }])
+    await expect(reviewModelFn(ctx, { provider: 'deepseek', model: 'flash' })(request, new AbortController().signal))
+      .rejects.toThrow(/returned no text/)
   })
 })
 

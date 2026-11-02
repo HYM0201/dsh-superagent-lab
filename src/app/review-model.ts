@@ -37,6 +37,8 @@ export function reviewModelFn(ctx: Context, route: ReviewModel): ReviewFn {
     const config = await ctx.llm.resolveCallConfig({ provider: route.provider, model: route.model,
       ...(route.reasoningEffort ? { reasoningEffort: ReasoningEffortId(route.reasoningEffort) } : {}) }, signal)
     let text = ''
+    let deltas = 0
+    let finished: string | undefined
     for await (const chunk of ctx.llm.stream({
       provider: config.provider,
       model: config.model,
@@ -45,14 +47,16 @@ export function reviewModelFn(ctx: Context, route: ReviewModel): ReviewFn {
       messages: [{ role: 'user', content: [{ type: 'text', text: reviewPrompt(request) }] }],
       signal,
     })) {
-      if (chunk.type === 'text-delta') text += chunk.text
+      if (chunk.type === 'text-delta') { text += chunk.text; deltas++ }
       else if (chunk.type === 'finish') {
+        const reason = chunk.reason as { kind?: string } | undefined
+        finished = reason?.kind
         // A failed or aborted finish carries the failure inside `reason`, so partial text must not be returned: it
         // would be parsed as a verdict the model never gave. `runReview` turns a throw into `unknown`, which is right.
-        const reason = chunk.reason as { kind?: string } | undefined
         if (reason?.kind === 'error' || reason?.kind === 'aborted') throw new Error(`The review call finished without an answer: ${String(reason.kind)}`)
       }
     }
+    if (!text.trim()) throw new Error(`The review call returned no text: ${deltas} delta(s), finish=${finished ?? 'none'}`)
     return text
   }
 }
