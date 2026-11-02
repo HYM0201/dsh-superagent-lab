@@ -30,7 +30,14 @@ export const KV = {
     /** The built-in text of a prompt part an override was edited from, by its `base`, which shows what an upgrade changed. */
     builtIn: family<string, [base: string]>('prompt-built-in:') },
   /** Runtime: the main Session's ID. */
-  runtime: { masterId: record<string>('master-id') },
+  runtime: { masterId: record<string>('master-id'),
+    /**
+     * When each Ticket was last put to the model review, in milliseconds.
+     *
+     * A review exists for a Ticket that stays stuck, and a stuck Ticket would otherwise cost a call every poll for as
+     * long as it stays stuck. The timestamp is what keeps the per-Ticket spacing in `REVIEW_LIMITS`.
+     */
+    reviewed: family<number, [ticket: string]>('review-at:') },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */

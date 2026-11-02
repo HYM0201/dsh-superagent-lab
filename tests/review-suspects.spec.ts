@@ -74,4 +74,22 @@ describe('reviewSuspects', () => {
     expect(results.map(r => r.entry.ticketId)).toEqual(['a', 'b', 'c'])
     expect(results).toHaveLength(3)
   })
+
+  it('skips a Ticket reviewed inside its spacing window, spending no call', async () => {
+    const review = vi.fn(async () => 'unused')
+    const now = 1_000_000
+    const [result] = await reviewSuspects([entryOf('suspect')], () => ticketOf(), review,
+      { now, lastReviewed: () => now - 60_000 })
+    expect(review).not.toHaveBeenCalled()
+    expect(result!.entry.status).toBe('suspect')
+    expect(result!.skipped).toMatch(/Reviewed recently/)
+  })
+  it('asks again once the spacing window has passed', async () => {
+    const review = answering('progress')
+    const now = 1_000_000
+    const [result] = await reviewSuspects([entryOf('suspect')], () => ticketOf(), review,
+      { now, lastReviewed: () => now - 11 * 60_000 })
+    expect(review).toHaveBeenCalled()
+    expect(result!.entry.status).toBe('moving')
+  })
 })

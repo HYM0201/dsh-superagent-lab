@@ -273,11 +273,17 @@ export class Runtime extends Service implements SourceHost {
     if (query.review !== '1') return { checkedAt, entries, windows }
     const route = reviewRoute(namedModels(settings).find(named => named.role === 'eval'))
     if (!route) return { checkedAt, entries, windows, review: { verdicts: [], unreviewed: entries.length } }
-    const reviewed = await reviewSuspects(entries, id => this.store.tickets.get(id), reviewModelFn(this.ctx, route))
+    const reviewed = await reviewSuspects(entries, id => this.store.tickets.get(id), reviewModelFn(this.ctx, route),
+      { now: Date.parse(checkedAt), lastReviewed: id => this.store.get(KV.runtime.reviewed(id)) })
+    // Record when each Ticket was actually put to the model, so the next poll inside the spacing window spends nothing.
+    for (const item of reviewed) {
+      if (item.unusable === undefined && item.skipped === undefined) this.store.set(KV.runtime.reviewed(item.entry.ticketId), Date.parse(checkedAt))
+    }
     return { checkedAt, entries: reviewed.map(item => item.entry), windows,
       review: { verdicts: reviewed.map(item => ({ ticketId: item.entry.ticketId, verdict: item.verdict,
-        ...(item.unusable === undefined ? {} : { unusable: item.unusable }) })),
-      unreviewed: reviewed.filter(item => item.unusable !== undefined).length } }
+        ...(item.unusable === undefined ? {} : { unusable: item.unusable }),
+        ...(item.skipped === undefined ? {} : { skipped: item.skipped }) })),
+      unreviewed: reviewed.filter(item => item.unusable !== undefined || item.skipped !== undefined).length } }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }

@@ -135,10 +135,10 @@ export interface WatchdogView {
    * Set when the caller asked for a model review, which is the only case that spends a provider call.
    *
    * Absent means the entries are the timestamp diagnosis alone, which is what a cheap poll should read. `unreviewed`
-   * counts the entries the review left alone — a failed call, an empty window, or a Ticket that ended meanwhile — so a
-   * reader can tell "the model agreed" from "the model could not say".
+   * counts the entries the review left alone — a failed call, an empty window, a skipped Ticket, or a Ticket that ended
+   * meanwhile — so a reader can tell "the model agreed" from "the model could not say".
    */
-  readonly review?: { readonly verdicts: readonly { ticketId: string; verdict: string; unusable?: string }[]
+  readonly review?: { readonly verdicts: readonly { ticketId: string; verdict: string; unusable?: string; skipped?: string }[]
     readonly unreviewed: number }
 }
 /** Builds a ticket's detail view; `environment` is empty while waiting for setup because it requires the resolved deployment. */

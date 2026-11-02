@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Ticket } from '../src/core/index.ts'
-import { REVIEW_LIMITS, parseReview, reviewPrompt, reviewWindow, runReview, type EvidenceItem } from '../src/app/progress-review.ts'
+import { REVIEW_LIMITS, parseReview, reviewDue, reviewPrompt, reviewWindow, runReview, type EvidenceItem } from '../src/app/progress-review.ts'
 
 /** A time this many minutes before a fixed clock. */
 const NOW = Date.parse('2026-11-01T12:00:00Z')
@@ -146,5 +146,16 @@ describe('what a real reply may look like', () => {
     const outcome = parseReview('I would rather not decide.', window)
     expect(outcome.verdict.verdict).toBe('unknown')
     expect(outcome.problem).toMatch(/no JSON object/)
+  })
+})
+describe('the per-Ticket spacing', () => {
+  it('reviews a Ticket that was never reviewed', () => {
+    expect(reviewDue(undefined, 1_000_000)).toBe(true)
+  })
+  it('skips a Ticket reviewed inside the window, and asks again once it has passed', () => {
+    const now = 1_000_000
+    expect(reviewDue(now - 60_000, now)).toBe(false)
+    expect(reviewDue(now - REVIEW_LIMITS.perTicketMs + 1, now)).toBe(false)
+    expect(reviewDue(now - REVIEW_LIMITS.perTicketMs, now)).toBe(true)
   })
 })

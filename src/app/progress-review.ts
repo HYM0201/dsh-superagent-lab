@@ -30,7 +30,21 @@ export interface EvidenceItem {
   readonly text: string
 }
 
-/** The bounded window a review is given: what the plan allows, so a review can never cost more than this. */
+/**
+ * Whether a Ticket may be reviewed now, given when it last was.
+ *
+ * The plan spends at most one review per Ticket per window, because a stuck Ticket would otherwise cost a model call
+ * every poll for as long as it stays stuck — the exact case the review exists for would be the one that drains the
+ * budget. `lastAt` is when the previous review ran, or undefined when it never has.
+ * @param lastAt - the previous review's time, in milliseconds, or undefined.
+ * @param now - the clock to compare against, in milliseconds.
+ */
+export const reviewDue = (lastAt: number | undefined, now: number): boolean =>
+  lastAt === undefined || now - lastAt >= REVIEW_LIMITS.perTicketMs
+
+/**
+ * The bounded window a review is given: what the plan allows, so a review can never cost more than this.
+ */
 export const REVIEW_LIMITS = {
   /** Events one review may read. */
   events: 100,
