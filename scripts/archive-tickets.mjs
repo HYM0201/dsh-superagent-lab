@@ -28,7 +28,7 @@ const WORK_ROOT = 'E:\\dsh\\state\\superagent\\work'
 const ARCHIVE = '_archive'
 const RETENTION_DAYS = 3
 const DAY = 86_400_000
-const USAGE = 'usage: node scripts/archive-tickets.mjs [--dry-run] [--days <n>] [--root <dir>]'
+const USAGE = 'usage: node scripts/archive-tickets.mjs [--dry-run] [--days <n>] [--root <dir>] [--database <file>]'
 
 class UsageError extends Error {}
 class FatalError extends Error {}
@@ -62,6 +62,11 @@ function parseArgs(argv) {
       case '--root':
         parsed.root = resolve(value())
         break
+      case '--database':
+        // The database says which Tickets are ended and where their directories are. Pointing --root at a tree the
+        // database does not describe would skip every Ticket and still exit 0, so the two move together.
+        parsed.database = resolve(value())
+        break
       case '--help':
       case '-h':
         parsed.help = true
@@ -77,10 +82,10 @@ function parseArgs(argv) {
  * Ended Tickets older than `cutoff`, oldest first so a run interrupted halfway leaves a stable prefix archived.
  * JSON is parsed here rather than with json_extract so a single damaged row is skipped instead of failing the query.
  */
-function endedTickets(cutoff) {
+function endedTickets(cutoff, database) {
   let db
   try {
-    db = new DatabaseSync(DATABASE, { readOnly: true })
+    db = new DatabaseSync(database, { readOnly: true })
     const found = []
     for (const row of db.prepare('SELECT id, value FROM ticket').all()) {
       let ticket
@@ -95,7 +100,7 @@ function endedTickets(cutoff) {
     }
     return found.sort((a, b) => a.endedAt - b.endedAt || a.id.localeCompare(b.id))
   } catch (error) {
-    throw new FatalError(`cannot read ${DATABASE}: ${reason(error)}`)
+    throw new FatalError(`cannot read ${database}: ${reason(error)}`)
   } finally {
     db?.close()
   }
@@ -130,10 +135,10 @@ function destination(root, directory) {
   return { source, target: join(archive, basename(source)) }
 }
 
-function run({ dryRun, days, root }) {
+function run({ dryRun, days, root, database }) {
   const cutoff = Date.now() - days * DAY
   const archive = join(root, ARCHIVE)
-  const tickets = endedTickets(cutoff)
+  const tickets = endedTickets(cutoff, database ?? DATABASE)
   // Dry runs must not create `_archive`, so a planned target is remembered here instead of on disk.
   const planned = new Set()
   let moved = 0
