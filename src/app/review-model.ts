@@ -67,7 +67,7 @@ export function reviewModelFn(ctx: Context, route: ReviewModel): ReviewFn {
  * Kept as a literal here rather than imported, because it is a request parameter rather than a rule: the rules module
  * deliberately holds no provider knowledge.
  */
-const REVIEW_MAX_TOKENS = 1000
+const REVIEW_MAX_TOKENS = 2000
 
 /** The route to ask, from the settings' `eval` model, or undefined when the deployment named none. */
 export const reviewRoute = (named: RoleModel | null | undefined): ReviewModel | undefined =>

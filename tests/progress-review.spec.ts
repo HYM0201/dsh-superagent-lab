@@ -107,3 +107,44 @@ describe('one bounded review', () => {
     expect(outcome.problem).toBe('Empty window')
   })
 })
+
+/**
+ * A model that was told "JSON only" still often wraps its answer, and a real call here wrapped it in nothing at all
+ * but returned no text. These pin what a usable answer may look like, so the refusal rules keep applying to the
+ * object rather than to the wrapper.
+ */
+describe('what a real reply may look like', () => {
+  const window: EvidenceItem[] = [{ id: 'report:a1:x', at: ago(5), text: 'Report progress: still working' }]
+  const body = { verdict: 'progress', reason: 'the report names a new result', evidence: ['report:a1:x'] }
+
+  it('accepts an object a sentence was put in front of', () => {
+    const outcome = parseReview(`Here is my answer.\n${JSON.stringify(body)}`, window)
+    expect(outcome.problem).toBeUndefined()
+    expect(outcome.verdict.verdict).toBe('progress')
+  })
+  it('accepts an object inside a fenced code block', () => {
+    const outcome = parseReview('```json\n' + JSON.stringify(body) + '\n```', window)
+    expect(outcome.problem).toBeUndefined()
+    expect(outcome.verdict.verdict).toBe('progress')
+  })
+  it('accepts an object with text after it', () => {
+    const outcome = parseReview(`${JSON.stringify(body)}\nLet me know if you need more.`, window)
+    expect(outcome.problem).toBeUndefined()
+    expect(outcome.verdict.verdict).toBe('progress')
+  })
+  it('still refuses an invented citation inside a wrapped answer', () => {
+    const outcome = parseReview(`Sure:\n${JSON.stringify({ ...body, evidence: ['report:a1:x', 'report:made-up'] })}`, window)
+    expect(outcome.verdict.verdict).toBe('unknown')
+    expect(outcome.problem).toMatch(/Invented evidence/)
+  })
+  it('names an empty answer as empty rather than as unparseable JSON', () => {
+    const outcome = parseReview('', window)
+    expect(outcome.verdict.verdict).toBe('unknown')
+    expect(outcome.problem).toMatch(/empty/)
+  })
+  it('says when there is no object at all, rather than quoting a parse error', () => {
+    const outcome = parseReview('I would rather not decide.', window)
+    expect(outcome.verdict.verdict).toBe('unknown')
+    expect(outcome.problem).toMatch(/no JSON object/)
+  })
+})

@@ -35,7 +35,8 @@ describe('the review adapter', () => {
     const stream = seen.stream as { provider: string; model: string; maxTokens: number; messages: { content: { text: string }[] }[] }
     expect(stream.provider).toBe('deepseek')
     expect(stream.model).toBe('flash')
-    expect(stream.maxTokens).toBe(1000)
+    // Above the rules module's 1000 because a provider that reasons first spends part of the budget there.
+    expect(stream.maxTokens).toBe(2000)
     expect(stream.messages[0]!.content[0]!.text).toBe(reviewPrompt(request))
     expect(text).toBe('{"verdict":"progress","reason":"wrote it","evidence":["e1"]}')
   })

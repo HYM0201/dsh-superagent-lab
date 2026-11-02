@@ -97,6 +97,35 @@ export function reviewWindow(ticket: Ticket, extra: readonly EvidenceItem[] = []
 }
 
 /**
+ * The outermost `{…}` of a reply, or undefined when it holds none.
+ *
+ * Braces are counted rather than searched from the end, so a reply with two objects, or with a brace inside a string,
+ * still yields the first complete one. Text outside it is discarded: a model's "here is my answer" preamble is not a
+ * reason to throw away an answer that is otherwise right, while the schema and the citation check still refuse a
+ * reply that is actually wrong.
+ */
+function extractObject(raw: string): string | undefined {
+  const start = raw.indexOf('{')
+  if (start === -1) return undefined
+  let depth = 0
+  let quoted = false
+  let escaped = false
+  for (let index = start; index < raw.length; index++) {
+    const char = raw[index]
+    if (escaped) { escaped = false; continue }
+    if (char === '\\') { escaped = true; continue }
+    if (char === '"') { quoted = !quoted; continue }
+    if (quoted) continue
+    if (char === '{') depth++
+    else if (char === '}') {
+      depth--
+      if (depth === 0) return raw.slice(start, index + 1)
+    }
+  }
+  return undefined
+}
+
+/**
  * Validates a review's answer against the window it was given.
  *
  * A citation the window does not hold makes the whole answer unusable rather than partially trusted: a model that
@@ -106,8 +135,17 @@ export function reviewWindow(ticket: Ticket, extra: readonly EvidenceItem[] = []
  * @param window - the evidence the model was shown.
  */
 export function parseReview(raw: string, window: readonly EvidenceItem[]): ReviewOutcome {
+  // A model that was told "JSON only" still often wraps the object in a sentence or a code fence. Extracting the
+  // outermost braces is what makes a correct answer usable; requiring the whole reply to be the object rejected
+  // answers that were right, which is what a real call did. The window and the schema still decide validity, so a
+  // reply that names an invented id or misses a field is refused exactly as before.
+  const extracted = extractObject(raw)
+  if (extracted === undefined) {
+    return { verdict: { verdict: 'unknown', reason: 'The review did not answer with JSON', evidence: [] },
+      problem: `Unreadable review: ${raw.trim() ? `no JSON object in ${raw.length} character(s)` : 'the answer was empty'}` }
+  }
   let parsed: unknown
-  try { parsed = JSON.parse(raw) } catch (error) {
+  try { parsed = JSON.parse(extracted) } catch (error) {
     return { verdict: { verdict: 'unknown', reason: 'The review did not answer with JSON', evidence: [] },
       problem: `Unreadable review: ${error instanceof Error ? error.message : String(error)}` }
   }
