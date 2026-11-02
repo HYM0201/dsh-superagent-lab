@@ -96,6 +96,17 @@ export function ExecutionSettings() {
           <h2 className="dt-block-title">{t('term.executor')}<InfoTip text={t('executorIntro')} /></h2>
           <Section title={t('executorModel')} hint={t('executorModelHint')}><ModelField id="dt-worker-model" value={value.model}
             onChange={model => edit({ model })} /></Section>
+          {/* One field per kind: the first model this kind prefers. An empty field means the kind has no preference and
+              runs on the model above, which is what every deployment starts with. */}
+          <Section title={t('routeTitle')} hint={t('routeHint')}>
+            {(['code', 'writer', 'research', 'ops'] as const).map(kind => <div key={kind} className="dt-route-field">
+              <Field label={t(`route.${kind}`)}>
+                <ModelField id={`dt-route-${kind}`} value={(value.route[kind] ?? [])[0] ?? null}
+                  onChange={model => edit({ route: { ...value.route,
+                    [kind]: model ? [model, ...value.route[kind].slice(1)] : value.route[kind].slice(1) } })} />
+              </Field>
+            </div>)}
+          </Section>
           <Field label={t('maxWorkers')} hint={t('maxWorkersHint')}>
             <Input type="number" min={LIMITS.maxWorkers.min} max={LIMITS.maxWorkers.max} required value={value.maxWorkers}
               onChange={event => edit({ maxWorkers: event.target.value })} />

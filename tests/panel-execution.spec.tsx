@@ -222,3 +222,31 @@ it('sends one stop for a double click on Confirm', async () => {
   await act(async () => { confirm.click(); confirm.click() })
   expect(server.requests.filter(request => request.path === 'tickets/t1/stop')).toHaveLength(1)
 })
+
+it('saves a preferred model per task kind, and leaves the other candidates of that kind in place', async () => {
+  server.settings = { ...server.settings, executor: { ...server.settings.executor,
+    // A kind whose list already holds two candidates: the form edits the first and must not drop the rest.
+    route: { code: [{ provider: 'trae', model: 'kimi-k2.7-code' }, { provider: 'minimax', model: 'MiniMax-M3.1-Flash' }],
+      writer: [], research: [], ops: [] } } }
+  await mount()
+  await click(tab(zh['tab.execution']))
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  // Each kind renders a ModelField, which is three selects in order: provider, model, effort. A row is found by its
+  // position rather than by an aria-label, because React gives these inputs its own generated id, not the one passed by
+  // the deployment: measured, the label read `:r2d:-provider`.
+  const rows = all('.dt-route-field') as HTMLElement[]
+  expect(rows).toHaveLength(4)
+  const selectsOf = (index: number) => [...rows[index]!.querySelectorAll('select')] as HTMLSelectElement[]
+  // The first kind shows what it prefers today, so a person sees the route rather than a blank form.
+  expect(selectsOf(0)[0]!.value).toBe('trae')
+  expect(selectsOf(0)[1]!.value).toBe('kimi-k2.7-code')
+  // Edited on the kind that already has a value: a save then carries both the new choice and the candidate behind it.
+  // The fixture's catalog offers `worker-provider/worker-model`, so that is what the form can actually choose.
+  await type(selectsOf(0)[0]!, 'worker-provider')
+  await type(selectsOf(0)[1]!, 'worker-model')
+  await click(zh.save)
+  const route = server.settings.executor.route
+  expect(route.code[0]).toMatchObject({ provider: 'worker-provider', model: 'worker-model' })
+  // The candidate behind the edited one survives the edit.
+  expect(route.code[1]).toMatchObject({ provider: 'minimax', model: 'MiniMax-M3.1-Flash' })
+})
