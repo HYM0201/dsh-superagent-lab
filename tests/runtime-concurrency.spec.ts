@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 /** Concurrent runtime behavior across overlapping triggers, deliveries, and worker launches. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { latestAssignment, waitsForPerson, type Ticket, type Trigger } from '../src/core/index.ts'
@@ -917,6 +918,18 @@ describe('the Executor\'s parts', () => {
     expect(execution.assignment).not.toContain(mandateInstructions(ticket.mandate))
     expect(execution.assignment).toContain('- Copy fixes (copy): Fix typos only.')
     expect(mandateInstructions({ strength: 'explicit' })).toBe('')
+    // The setting has to reach the Ticket through `ticketExecution`, not only through the helper it calls: a test of the
+    // helper alone stays green when this function is changed back to naming a directory per Ticket, which review found.
+    const shared = SettingsSchema.parse({ executor: { directory: 'H:\\shared', shareDirectory: true } })
+    const own = SettingsSchema.parse({ executor: { directory: 'H:\\own' } })
+    const accept = { kind: 'accept', title: 'Fix', scope: 'the typo', reason: 'r', name: 'fix-typo' } as never
+    const sharedExecution = ticketExecution(ticket, accept, shared, '/state')
+    const ownExecution = ticketExecution(ticket, accept, own, '/state')
+    expect(sharedExecution.directory).toBe('H:\\shared')
+    expect(ownExecution.directory).toBe(join('H:\\own', ownExecution.name))
+    // The name survives either way: it labels the Ticket in prompts and in DSH_SUPERAGENT_NAME even when it is not a path.
+    expect(sharedExecution.name).toBe(ownExecution.name)
+    expect(sharedExecution.name).toBe('fix-typo-ticket-01234')
   })
   it('renders each kind of Input as its worker reads it, inline, and no reopen Input', () => {
     const asked = { id: 'tr1', source: 'feishu', threads: [{ source: 'feishu', id: 'oc:om_1' }], actor: { source: 'feishu', id: 'ou_a' }, human: true,
