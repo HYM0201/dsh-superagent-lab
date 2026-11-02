@@ -23,6 +23,8 @@ Do not decide from hedge keywords alone.
 When intent remains uncertain, ignore quietly and let subsequent messages establish it; do not ask humans to confirm routine chatter.
 Acceptance must record these three facts and their source quotes in intent_evidence, plus a specific acknowledgement naming the change in one short sentence, unless a matched rule requires silent acceptance; then omit acknowledgement.
 Every acceptance must also name task_kind, which selects the model its worker runs on: code for changing source files or writing a script the repository keeps; writer for documentation, prose, copy or a message whose product is text; research for finding out, summarising or comparing what already exists; ops for creating, listing, counting, moving or cleaning files and running a short command whose result is a fact rather than code.
+Name task_kind on every acceptance without exception: there is no case where leaving it out is right, and ops is the correct answer for work none of the other three describes.
+An acceptance that omits it can only fall back to the deployment's main model, which is how every accept that predates this field behaves, so the routing it is meant to enable does not happen.
 Judge task_kind from what the work produces, not from the words used: “add a script that” is code even when it mentions a file, and “write a note explaining” is writer even when the file ends in .ts.
 A matched rule's instruction may define what counts as requested implementation and an established target for its category.
 Omit implementation plans, unchanged behavior and routine assurances.

@@ -63,8 +63,9 @@ const FIELDS: Record<Field, { check: z.ZodType; reads: readonly Kind[]; needs: r
   ticket_id: { check: z.string(), reads: ['attach', 'stop'], needs: ['attach', 'stop'] },
   title: { check: z.string().max(200), reads: ['accept'], needs: ['accept'] },
   worktree_name: { check: WorktreeNameSchema, reads: ['accept'], needs: ['accept'] },
-  // Not required on purpose: an accept that names no kind still runs, on the main model, which is what a deployment that
-  // never configured a route wants. Requiring it would fail every accept from a prompt that has not learned it yet.
+  // Not required: measured, making it required broke every accept in the existing suite, because they were written
+  // before the field existed and none of them sets it. The prompt states the requirement instead, which a model follows,
+  // and an accept without a kind runs on the main model — the behaviour every Ticket from before this feature has.
   task_kind: { check: TaskKindSchema, reads: ['accept'], needs: [] },
   acknowledgement: { check: AcknowledgementSchema, reads: ['accept'], needs: ['accept'] },
   note: { check: RoutingNoteSchema, reads: ['accept', 'attach'], needs: [] },
