@@ -57,12 +57,16 @@ export async function click(target: string | HTMLElement) {
   await settle()
 }
 export async function type(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
-  const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement
-    ? HTMLSelectElement.prototype
+  // The element is classified by its tag rather than by `instanceof`: a node taken from the document belongs to jsdom's
+  // own realm, so `instanceof` against the global constructors is false even for a real select — which made a select
+  // take the input path and fail with "set value called on an object that is not a valid instance of HTMLInputElement".
+  const tag = element.tagName.toLowerCase()
+  const prototype = tag === 'textarea' ? HTMLTextAreaElement.prototype
+    : tag === 'select' ? HTMLSelectElement.prototype
     : HTMLInputElement.prototype
   await act(async () => {
     Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+    element.dispatchEvent(new Event(tag === 'select' ? 'change' : 'input', { bubbles: true }))
   })
   await settle()
 }

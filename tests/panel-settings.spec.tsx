@@ -150,3 +150,25 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   await click(tab(zh['tab.settings']))
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
 })
+
+it('clears the model and the effort when the provider changes, because a model belongs to one provider', async () => {
+  await mount()
+  await click(zh['tab.eval'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  // The model fields only render once a mode is chosen, which is the step the earlier case takes too.
+  await click(zh['mode.auto'])
+  // The three model fields are the only selects inside .dt-model, in the order provider, model, effort.
+  const selects = () => all('.dt-model select') as HTMLSelectElement[]
+  expect(selects()).toHaveLength(3)
+  await type(selects()[0]!, 'worker-provider')
+  await type(selects()[1]!, 'worker-model')
+  await type(selects()[2]!, 'high')
+  // Switching the provider must not leave the previous provider's model selected: the dropdown would then show a model
+  // the new provider does not list, and the list would appear not to have changed at all.
+  await type(selects()[0]!, 'other-provider')
+  // The model list follows the provider, and the selection does not survive the switch.
+  expect(selects()[1]!.value).toBe('')
+  expect([...selects()[1]!.options].map(option => option.value)).toEqual(['', 'other-model'])
+  expect(selects()[2]!.value).toBe('')
+  expect(selects()[0]!.value).toBe('other-provider')
+})

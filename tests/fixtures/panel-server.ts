@@ -371,9 +371,13 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET policy/history': { answer: () => server.history },
   'POST policy-sync/:id': { answer: ({ params }) => ({ policy: server.settings.policy.sources[params.id] }) },
   'POST setup/check': { answer: () => ({ restarting: true }) },
+  // Two providers, so a test can switch between them: a model belongs to one provider, and the pair must not survive
+  // the switch.
   'GET models': { answer: () => ({ default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [],
     groups: [{ id: 'worker-provider', name: 'Worker provider', models: [{ id: 'worker-model', name: 'Worker model',
-      reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }] }) },
+      reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] },
+    { id: 'other-provider', name: 'Other provider', models: [{ id: 'other-model', name: 'Other model',
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }] } }] }] }) },
   // The panel does not read the watchdog route; it exists for a script, and this fixture has no open Ticket to diagnose.
   'GET watchdog': { answer: () => ({ checkedAt: '2026-09-09T00:00:00Z', entries: [],
     windows: { activityMs: 600_000, evidenceMs: 1_200_000 } }) },

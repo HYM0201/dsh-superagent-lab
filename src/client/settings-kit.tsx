@@ -79,6 +79,15 @@ export function ModelField({ id, value, onChange }: { id: string; value: RoleMod
     const { provider, model, effort } = { ...current, ...next }
     onChange(provider.trim() || model.trim() || effort.trim() ? { provider, model, ...effort ? { reasoningEffort: effort } : {} } : null)
   }
+  /**
+   * Choosing a provider also clears the model and the effort.
+   *
+   * A model belongs to one provider, so keeping the old one across a switch left a pair that cannot exist: the dropdown
+   * then showed a model the new provider does not list. Measured: switching away from `our-free-model` kept its
+   * `opencode/…` model selected, and the list under the new provider appeared not to change at all. Clearing is the only
+   * honest answer, because the previous value has no meaning under the new provider.
+   */
+  const chooseProvider = (id: string): void => set({ provider: id, model: '', effort: '' })
   const groups = catalog?.groups ?? []
   // A provider the catalog no longer lists stays selectable, so a deployment whose provider is temporarily unreadable
   // keeps its saved value instead of being silently reset by a dropdown that cannot show it.
@@ -91,8 +100,9 @@ export function ModelField({ id, value, onChange }: { id: string; value: RoleMod
   const pick = (name: keyof typeof current, label: string, inherit: string, options: { id: string; name: string }[]) => {
     const kept = current[name].trim()
     const listed = options.some(option => option.id === kept)
+    const changed = (value: string): void => name === 'provider' ? chooseProvider(value) : set({ [name]: value })
     return <Field label={label}>
-      <select className="dt-select" value={kept} onChange={event => set({ [name]: event.target.value })} aria-label={`${id}-${name}`}>
+      <select className="dt-select" value={kept} onChange={event => changed(event.target.value)} aria-label={`${id}-${name}`}>
         <option value="">{inherit}</option>
         {kept && !listed ? <option value={kept}>{kept}</option> : null}
         {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
