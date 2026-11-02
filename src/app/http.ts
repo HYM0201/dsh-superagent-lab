@@ -60,6 +60,8 @@ export interface HttpHost {
   modelsWatch(settings: SettingsShape): ModelWatch
   /** The progress diagnoses worth a person's attention, which the watchdog route serves. */
   watchdogView(query: { review: '0' | '1' }): WatchdogView | Promise<WatchdogView>
+  /** The diagnoses a poll has not already said, so a repeat stays quiet and a recovery is announced once. */
+  watchdogNotices(query: { review: '0' | '1' }): WatchdogNotices | Promise<WatchdogNotices>
 }
 /**
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
@@ -127,6 +129,27 @@ export type StateView = ReturnType<typeof stateView>
  * Read-only by design. A diagnosis never becomes a Report, an Attention, a retry or a stop, so this route cannot change
  * what the domain believes about a Ticket.
  */
+/**
+ * What a watchdog poll has to say that the last one did not.
+ *
+ * `watchdogView` answers what is true; this answers what is new. A stuck Ticket stays stuck, so repeating it every
+ * poll is how a reader learns to ignore the layer. Each entry here is a change worth a person's attention, and a
+ * `repeated` entry exists only so a caller can see that it was seen and deliberately not announced again.
+ */
+export interface WatchdogNotices {
+  readonly checkedAt: string
+  readonly windows: { activityMs: number; evidenceMs: number }
+  /** Concerns that started since the last poll. */
+  readonly raised: readonly { ticketId: string; status: string; reason: string }[]
+  /** Concerns that cleared since the last poll, with how long they had held. */
+  readonly cleared: readonly { ticketId: string; previous: string; heldMs: number }[]
+  /** Concerns that became different concerns. */
+  readonly changed: readonly { ticketId: string; previous: string; status: string; reason: string }[]
+  /** Concerns that held, so a caller knows they were seen and stayed quiet. */
+  readonly repeated: readonly { ticketId: string; status: string; rounds: number; heldMs: number }[]
+  readonly review?: WatchdogView['review']
+}
+
 export interface WatchdogView {
   readonly checkedAt: string
   readonly entries: readonly ProgressEntry[]
@@ -237,6 +260,8 @@ function routes(runtime: HttpHost): Routes {
     'GET models': () => runtime.models(),
     // Read-only: diagnoses are advice, and this route cannot change a Ticket's Report, Attention or state.
     'GET watchdog': ({ query }) => runtime.watchdogView(WatchdogQuery.parse(query ?? {})),
+    // What is new rather than what is true: the layer a poll loop reads to decide whether to tell a person.
+    'GET watchdog/notices': ({ query }) => runtime.watchdogNotices(WatchdogQuery.parse(query ?? {})),
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))

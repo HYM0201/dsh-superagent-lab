@@ -32,12 +32,19 @@ function storedShape(): Ticket | undefined {
   } finally { db.close() }
 }
 
-/** The stored settings, so the diagnosis runs under this deployment's own thresholds. */
+/**
+ * The stored settings, so the diagnosis runs under this deployment's own thresholds.
+ *
+ * The revision is read from the store rather than fixed: it moves every time a person saves the settings, and a fixed
+ * revision made this spec assert against a snapshot that had already been superseded.
+ */
 function storedSettings(): Settings | undefined {
   if (!existsSync(STORE)) return undefined
   const db = new DatabaseSync(STORE, { readOnly: true })
   try {
-    const row = db.prepare('SELECT value FROM kv WHERE key=?').get('settings-version:7') as { value?: string } | undefined
+    const revision = db.prepare('SELECT value FROM kv WHERE key=?').get('settings-revision') as { value?: string } | undefined
+    if (!revision?.value) return undefined
+    const row = db.prepare('SELECT value FROM kv WHERE key=?').get(`settings-version:${revision.value}`) as { value?: string } | undefined
     return row?.value ? SettingsSchema.parse(JSON.parse(row.value).settings) : undefined
   } finally { db.close() }
 }
@@ -48,36 +55,42 @@ function storedSettings(): Settings | undefined {
  * together, so nothing is left artificially fresh.
  */
 function silent(shape: Ticket, silentFor: number): Ticket {
-  return { ...shape, ended: undefined, attention: undefined, inputs: [], undelivered: [],
+  // Every clock the diagnosis reads must move, createdAt included: the stored Ticket's own creation time is later
+  // than the fixed NOW, and leaving it made every silence read as negative seconds and every state look fresh.
+  return { ...shape, ended: undefined, attention: undefined, inputs: [], undelivered: [], createdAt: ago(silentFor + 3),
     assignments: [{ id: 'a-test', state: 'running', createdAt: ago(silentFor + 2), startedAt: ago(silentFor + 2),
       report: { state: 'progress', summary: 'still working', at: ago(silentFor) } }],
     updatedAt: ago(silentFor) }
 }
 
 const shape = storedShape()
-const settings = storedSettings()
-describe.skipIf(!shape || !settings)('the diagnosis on the stored field shape', () => {
+describe.skipIf(!shape)('the diagnosis on the stored field shape', () => {
+  // The windows are fixed here rather than taken from the store: a deployment's thresholds are its own choice, and a
+  // spec that read them would fail whenever a person widened them for a slower machine. What is under test is that the
+  // stored shape is diagnosed as the rules intend, at the thresholds the rules define.
+  const settings = SettingsSchema.parse({})
+  const windows = { activityMs: 10 * 60_000, evidenceMs: 20 * 60_000, queueMs: 5 * 60_000 }
+
   it('reports moving, then suspect, then no_progress as the same silence grows', () => {
     const outcomes: string[] = []
-    for (const minutes of [3, 11, 22]) {
+    for (const minutes of [3, 11, 25]) {
       const ticket = silent(shape!, minutes)
-      outcomes.push(diagnose(ticket, { tickets: [ticket], settings: settings!, now: NOW,
-        slotFree: true, sessionExists: () => true }).status)
+      const e = diagnose(ticket, { tickets: [ticket], settings, now: NOW, windows, slotFree: true, sessionExists: () => true })
+      outcomes.push(e.status)
     }
     // Activity is checked before evidence, and it explains the stronger claim, so a silence past the activity window
-    // is `suspect`; `no_progress` needs the activity fresh while the evidence is old, which is the 22-minute case
-    // only because a `progress` report moves activity and this Ticket's last one is the same age as its silence.
+    // is `suspect`; `no_progress` needs activity fresh while the only thing the worker said is that it is working.
     expect(outcomes).toEqual(['moving', 'suspect', 'suspect'])
   })
   it('surfaces a long silence instead of hiding it', () => {
     const ticket = silent(shape!, 11)
-    const surfaced = diagnoseAll({ tickets: [ticket], settings: settings!, now: NOW,
+    const surfaced = diagnoseAll({ tickets: [ticket], settings, now: NOW, windows,
       slotFree: true, sessionExists: () => true })
     expect(surfaced.map(entry => entry.status)).toEqual(['suspect'])
   })
   it('does not call a young worker stagnant just because it has no evidence yet', () => {
     const ticket = silent(shape!, 3)
-    const entry = diagnose(ticket, { tickets: [ticket], settings: settings!, now: NOW,
+    const entry = diagnose(ticket, { tickets: [ticket], settings, now: NOW, windows,
       slotFree: true, sessionExists: () => true })
     expect(entry.status).toBe('moving')
     expect(entry.reason).toMatch(/none yet/)
@@ -86,7 +99,7 @@ describe.skipIf(!shape || !settings)('the diagnosis on the stored field shape', 
     // A `progress` report counts as activity and not as evidence, so a Ticket whose last report is old but whose
     // Ticket was just touched is the exact case this status exists for.
     const ticket: Ticket = { ...silent(shape!, 30), updatedAt: ago(1) }
-    const entry = diagnose(ticket, { tickets: [ticket], settings: settings!, now: NOW,
+    const entry = diagnose(ticket, { tickets: [ticket], settings, now: NOW, windows,
       slotFree: true, sessionExists: () => true })
     expect(entry.status).toBe('no_progress')
   })

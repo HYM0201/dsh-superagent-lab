@@ -7,6 +7,18 @@ import type { SettingsVersion } from './app/store.ts'
 import type { SettingsSave } from './policy.ts'
 import type { Retry } from './sources/github.ts'
 
+/** What the watchdog last said about one Ticket, so a repeat can stay quiet and a recovery is noticed once. */
+export interface AlertRecord {
+  /** The status last reported. */
+  readonly status: string
+  /** When that status was first seen, so a repeat can name how long it has held. */
+  readonly since: string
+  /** How many polls have reported it, counting the first. */
+  readonly rounds: number
+  /** When it was last reported. */
+  readonly lastAt: string
+}
+
 /** Key of a KV record whose value has type `V`; a plain string represents an untyped key. */
 export type Key<V> = string & { readonly __value?: V }
 /** Family of KV records sharing a prefix: callable to build a key from its name parts, and exposing `prefix` for listing. */
@@ -37,7 +49,15 @@ export const KV = {
      * A review exists for a Ticket that stays stuck, and a stuck Ticket would otherwise cost a call every poll for as
      * long as it stays stuck. The timestamp is what keeps the per-Ticket spacing in `REVIEW_LIMITS`.
      */
-    reviewed: family<number, [ticket: string]>('review-at:') },
+    reviewed: family<number, [ticket: string]>('review-at:'),
+    /**
+     * What the watchdog last reported about each Ticket: its status, when it first held it, and how many rounds it has
+     * been repeated.
+     *
+     * Without this, a Ticket that stays stuck is reported again on every poll, and a reader learns to ignore the
+     * layer. The record is what lets a repeat stay quiet and a recovery be noticed once.
+     */
+    alert: family<AlertRecord, [ticket: string]>('alert:') },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */

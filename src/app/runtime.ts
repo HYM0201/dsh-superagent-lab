@@ -29,7 +29,8 @@ import { evalsHealth } from './views/overview.ts'
 import { TextCache } from './cache.ts'
 import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
-import { registerHttp, type HttpHost, type WatchdogView } from './http.ts'
+import { registerHttp, type HttpHost, type WatchdogNotices, type WatchdogView } from './http.ts'
+import { alertAction, alertRecord } from './alert.ts'
 import { namedModels } from './model-watch.ts'
 import { reviewModelFn, reviewRoute } from './review-model.ts'
 import { reviewSuspects } from './review-suspects.ts'
@@ -246,7 +247,7 @@ export class Runtime extends Service implements SourceHost {
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
       checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
-      modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: query => this.watchdogView(query) }
+      modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: query => this.watchdogView(query), watchdogNotices: query => this.watchdogNotices(query) }
   }
   /**
    * The progress diagnoses worth a person's attention.
@@ -275,7 +276,6 @@ export class Runtime extends Service implements SourceHost {
     if (!route) return { checkedAt, entries, windows, review: { verdicts: [], unreviewed: entries.length } }
     const reviewed = await reviewSuspects(entries, id => this.store.tickets.get(id), reviewModelFn(this.ctx, route),
       { now: Date.parse(checkedAt), lastReviewed: id => this.store.get(KV.runtime.reviewed(id)) })
-    // Record when each Ticket was actually put to the model, so the next poll inside the spacing window spends nothing.
     for (const item of reviewed) {
       if (item.unusable === undefined && item.skipped === undefined) this.store.set(KV.runtime.reviewed(item.entry.ticketId), Date.parse(checkedAt))
     }
@@ -284,6 +284,39 @@ export class Runtime extends Service implements SourceHost {
         ...(item.unusable === undefined ? {} : { unusable: item.unusable }),
         ...(item.skipped === undefined ? {} : { skipped: item.skipped }) })),
       unreviewed: reviewed.filter(item => item.unusable !== undefined || item.skipped !== undefined).length } }
+  }
+
+  /**
+   * The diagnoses a poll has not already said, with an announcement for each change.
+   *
+   * `watchdogView` answers what is true; this answers what is new. A stuck Ticket stays stuck for as long as nobody
+   * acts, so a route that repeats it every poll is one a reader learns to ignore — the failure the whole layer exists
+   * to prevent. Each call writes the record it compared against, so the next call knows what was already said.
+   * @param query - `review` as the plain route takes it.
+   */
+  async watchdogNotices(query: { review: '0' | '1' } = { review: '0' }): Promise<WatchdogNotices> {
+    const view = await this.watchdogView(query)
+    const now = Date.parse(view.checkedAt)
+    const raised: { ticketId: string; status: string; reason: string }[] = []
+    const cleared: { ticketId: string; previous: string; heldMs: number }[] = []
+    const changed: { ticketId: string; previous: string; status: string; reason: string }[] = []
+    const repeated: { ticketId: string; status: string; rounds: number; heldMs: number }[] = []
+    // Every open Ticket is recorded, not only the ones a concern names, so a Ticket that clears is noticed on the poll
+    // after it clears rather than never.
+    const seen = new Map(view.entries.map(entry => [entry.ticketId, entry]))
+    for (const ticket of this.store.tickets.open()) {
+      const entry = seen.get(ticket.id) ?? { ticketId: ticket.id, status: 'moving' as const,
+        reason: 'Nothing needs a person', windows: view.windows, checkedAt: view.checkedAt }
+      const previous = this.store.get(KV.runtime.alert(ticket.id))
+      const action = alertAction(entry, previous, now)
+      if (action.kind === 'raised') raised.push({ ticketId: ticket.id, status: entry.status, reason: entry.reason })
+      else if (action.kind === 'changed') changed.push({ ticketId: ticket.id, previous: action.previous, status: entry.status, reason: entry.reason })
+      else if (action.kind === 'cleared') cleared.push({ ticketId: ticket.id, previous: action.previous, heldMs: action.heldMs })
+      else repeated.push({ ticketId: ticket.id, status: entry.status, rounds: action.rounds, heldMs: action.heldMs })
+      this.store.set(KV.runtime.alert(ticket.id), alertRecord(entry, previous, now))
+    }
+    return { checkedAt: view.checkedAt, windows: view.windows, raised, cleared, changed, repeated,
+      ...(view.review ? { review: view.review } : {}) }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
