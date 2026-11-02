@@ -269,3 +269,28 @@ it('reads `%` and `_` in a key prefix and a search query as written, not as patt
   expect([store.read.search('50%').map(item => item.id), store.read.search('a_b').map(item => item.id)]).toEqual([['p'], ['r']])
   store.close()
 })
+
+it('falls back to defaults and reports it when the stored settings no longer satisfy the schema', () => {
+  // The read has to be forgiving: the plugin refuses to start if `settings()` throws, and a rule that tightens later
+  // would strand a deployment on data it wrote while that rule was looser. Measured on this host, `executor.directory`
+  // was saved as `/srv/work` by a build that took only a leading slash, which the platform-aware rule then refused.
+  const reports: string[] = []
+  const store = new Store(join(directory, 'orchestrator.sqlite'), error => reports.push(String(error)))
+  // A value no rule on any platform accepts, written behind `saveSettings` the way a version stored by an older build
+  // arrives: `saveSettings` parses strictly by design, so it is the wrong door to test the read through.
+  const sound = SettingsSchema.parse({})
+  const revision = 1
+  store.set(KV.settings.revision, revision)
+  store.set(KV.settings.version(revision), { revision, savedAt: new Date().toISOString(), source: 'panel' as const,
+    policyVersion: '', policyChanged: false, notified: [], settings: { ...sound, executor: { ...sound.executor, directory: 'relative\\path' } } })
+  reports.length = 0
+  const settings = store.settings()
+  expect(settings.executor.directory).toBe('')
+  expect(settings.executor.maxWorkers).toBe(SettingsSchema.parse({}).executor.maxWorkers)
+  // The mismatch is reported, not swallowed: a deployment running on defaults with no trace is worse than a failure.
+  expect(reports).toHaveLength(1)
+  expect(reports[0]).toContain('executor.directory')
+  // Closing here is what `afterEach` needs: on Windows the temporary directory cannot be removed while the database
+  // handle is still open, so a test that forgets this fails on cleanup rather than on what it asserts.
+  store.close()
+})
