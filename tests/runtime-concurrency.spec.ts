@@ -6,6 +6,12 @@ import { reportRelay } from '../src/app/notices.ts'
 import { WorkerSlots, inputMessage, mandateInstructions, ticketExecution, transient, triggerMessage } from '../src/executor/dsh.ts'
 import { SettingsSchema } from '../src/policy.ts'
 import { Commands } from '../src/infra/commands.ts'
+import { isPrepareArgv } from './fixtures/host.ts'
+
+/** True when a spawn is a prepare command, which runs under the interpreter this host chose for it. */
+const isPrepare = (spec: { argv: readonly string[] }): boolean => isPrepareArgv(spec.argv)
+/** How many prepare commands a host has spawned. */
+const preparesFor = (h: Host): number => h.subprocess.spawn.mock.calls.filter(([spec]) => isPrepare(spec)).length
 import { deferred, waitUntil } from './fixtures/async.ts'
 import { CHAT, MEMBER, feishu, startRuntime, type Host } from './fixtures/host.ts'
 
@@ -86,7 +92,7 @@ it('runs prepare commands in the background, side by side, while accepts, intake
   h.runtime.store.saveSettings({ ...settings, executor: { ...settings.executor, prepare: 'git -C /srv/widgets worktree add "$DSH_SUPERAGENT_DIR"' } })
   const prepare = deferred()
   h.hooks.prepare = prepare.promise
-  const prepares = () => h.subprocess.spawn.mock.calls.filter(([spec]) => spec.argv[0] === 'sh').length
+
   const first = [feishu('1', '@bot 修一'), feishu('2', '@bot 修二')]
   for (const trigger of first) h.runtime.receive(trigger)
   await h.runtime.idle()
@@ -94,7 +100,7 @@ it('runs prepare commands in the background, side by side, while accepts, intake
     const accepted = await h.route({ kind: 'accept', trigger_id: trigger.id, title: 'fix', worktree_name: `fix-${index}`, acknowledgement: '收到。' })
     expect(accepted).toMatchObject({ decision: 'accept', ticket: { state: 'working/queued' } })
   }
-  await waitUntil(() => prepares() === 2)
+  await waitUntil(() => preparesFor(h) === 2)
   // A Source loop's next message is stored at once, and a pass relays it while both prepare commands still run.
   const later = feishu('3', '@bot 修三')
   expect(h.runtime.receive(later)).toBe('stored')
@@ -113,7 +119,7 @@ it('keeps a launch that a pause cut short queued, and finishes it once processin
   const trigger = feishu('1', '@bot 修一')
   h.runtime.receive(trigger); await h.runtime.idle()
   await h.route({ kind: 'accept', trigger_id: trigger.id, title: 'fix', worktree_name: 'fix-one', acknowledgement: '收到。' })
-  await waitUntil(() => h.subprocess.spawn.mock.calls.some(([spec]) => spec.argv[0] === 'sh'))
+  await waitUntil(() => h.subprocess.spawn.mock.calls.some(([spec]) => isPrepare(spec)))
   await h.runtime.settings.pause(true, 'panel')
   prepare.resolve(); await h.runtime.idle()
   const [ticket] = h.runtime.store.tickets.list()
@@ -165,7 +171,7 @@ it('counts a launch under way against maxWorkers, so a bot\'s Input for an idle 
   h.hooks.prepare = prepare.promise
   h.runtime.receive(feishu('5', '@bot 修二')); await h.runtime.idle()
   await h.route({ kind: 'accept', trigger_id: feishu('5', '').id, title: 'two', worktree_name: 'fix-two', acknowledgement: '收到。' })
-  await waitUntil(() => h.subprocess.spawn.mock.calls.filter(([spec]) => spec.argv[0] === 'sh').length === 2)
+  await waitUntil(() => h.subprocess.spawn.mock.calls.filter(([spec]) => isPrepare(spec)).length === 2)
   h.runtime.receive(botMessage()); await h.runtime.pump()
   expect(h.runtime.store.tickets.get(one.ticket.id)!.undelivered).toHaveLength(1)
   expect(h.agents.get(one.sessionId)!.status).toBe('idle')

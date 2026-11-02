@@ -95,6 +95,14 @@ Copy [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) t
 | `stateDir` | yes | Absolute path: the database, the lock, the command shims in `worker-bin`, the agent's git configuration and, by default, the Ticket directories in `work`. Back it up before upgrades |
 | `promptMaxChars`, `admissionContextMaxPages`, `admissionContextTimeoutMs` | no | The largest saved prompt configuration, and how many Thread pages one assessment reads within what time |
 
+`stateDir` is validated per platform. POSIX accepts a path starting with `/`. Windows accepts a drive-rooted path such as
+`E:\dsh\state\superagent` (or `E:/dsh/state/superagent`), and a UNC path with a server and share; it rejects a bare
+relative path, `E:state`, and `\state`, because the last two resolve against the current directory or drive and would
+open a second database depending on where the host started. On Windows the path must also be ASCII: a batch file cannot
+carry a non-ASCII path, so a shim in `worker-bin` under a directory with CJK characters fails with "the system cannot
+find the path specified". The shims derive their own directory with `%~dp0` for that reason, but `stateDir` itself
+should still stay ASCII.
+
 After the first start, edit machine limits in **Settings → Deployment** or the DeepSeek Harness Plugin Manager. Changes apply without restart. `stateDir` cannot be changed there. Invalid values or unknown configuration keys prevent startup; the log identifies the key.
 
 ## Start and stop

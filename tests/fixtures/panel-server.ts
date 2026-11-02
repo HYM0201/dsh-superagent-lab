@@ -162,6 +162,8 @@ const stateView = (): StateView => ({
   masterId: 'master', paused: server.settings.paused,
   // The panel does not read health; the service script does.
   health: {},
+  // Neither does the panel read the model check; it exists for a watchdog, and this fixture names no model.
+  models: { state: 'unconfigured', problems: [], failedProviders: [] },
 })
 const settingsView = (): ApiResponse<'GET settings'> => ({
   policyVersion: 'abcdef1234567890',
@@ -372,6 +374,9 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET models': { answer: () => ({ default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [],
     groups: [{ id: 'worker-provider', name: 'Worker provider', models: [{ id: 'worker-model', name: 'Worker model',
       reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }] }) },
+  // The panel does not read the watchdog route; it exists for a script, and this fixture has no open Ticket to diagnose.
+  'GET watchdog': { answer: () => ({ checkedAt: '2026-09-09T00:00:00Z', entries: [],
+    windows: { activityMs: 600_000, evidenceMs: 1_200_000 } }) },
   'GET prompts': { query: ['revision', 'offset'], answer: () => server.prompts },
   'PUT prompts': { body: true, answer: ({ body }) => {
     const { revision } = server.prompts

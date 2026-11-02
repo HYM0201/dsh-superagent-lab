@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -13,10 +13,12 @@ function links(file: string): string[] {
   return [...readFileSync(file, 'utf8').matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!.split('#')[0]!).filter(target => target && !/^[a-z]+:/.test(target))
 }
 const files = (directory: string): string[] => readdirSync(join(ROOT, directory), { recursive: true, withFileTypes: true })
-  .filter(entry => entry.isFile()).map(entry => relative(ROOT, join(entry.parentPath, entry.name)))
+  // A repo-relative path is compared as markdown writes it, with `/` on every platform; `relative` yields `\` on Windows.
+  .filter(entry => entry.isFile()).map(entry => relative(ROOT, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
 /**
  * Extract repo-relative file paths from the first column of a table under `## <heading>` in `docs/007-architecture.md`.
- * Bare filenames inherit the directory of the preceding path in the same cell.
+ * Bare filenames inherit the directory of the preceding path in the same cell, and paths are joined with `/` so the
+ * comparison with `files()` is the same on every platform.
  */
 function listed(heading: string): string[] {
   const lines = read('docs/007-architecture.md').split('\n')
@@ -26,10 +28,10 @@ function listed(heading: string): string[] {
   const rows = lines.slice(start, end < 0 ? undefined : end).filter(line => line.startsWith('| ')).slice(2)
   return rows.flatMap(row => {
     let directory = ''
-    return [...row.split('|')[1]!.matchAll(/`([^`]+)`/g)].map(([, name]) => {
-      if (!name!.includes('/')) return join(directory, name!)
-      directory = dirname(name!)
-      return name!
+    return [...row.split('|')[1]!.matchAll(/`([^`]+)`/g)].map(([, path]) => {
+      if (!path!.includes('/')) return directory ? `${directory}/${path!}` : path!
+      directory = posix.dirname(path!)
+      return path!
     })
   })
 }
@@ -42,7 +44,8 @@ describe('documentation', () => {
     const violations = numbered.flatMap(name => links(join(ROOT, 'docs', name)).flatMap(target => {
       const linked = resolve(ROOT, 'docs', target)
       if (!linked.endsWith('.md')) return []
-      const number = NUMBERED.exec(linked.slice(linked.lastIndexOf('/') + 1))?.[1]
+      // `basename` splits on the platform's separator, which `lastIndexOf('/')` would miss on Windows.
+      const number = NUMBERED.exec(basename(linked))?.[1]
       return dirname(linked) === join(ROOT, 'docs') && number !== undefined && number < name.slice(0, 3) ? [] : [`${name} → ${target}`]
     }))
     expect(violations).toEqual([])

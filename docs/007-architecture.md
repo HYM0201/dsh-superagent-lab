@@ -354,6 +354,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/executor/dsh.ts` | The DshExecutor, `WorkerSlots`, `ticketExecution`, `inputMessage` and `mandateInstructions` |
 | `src/executor/background.ts` | A worker's background work in DeepSeek Harness, the shell jobs its Session owns (`ctx.jobs`) and its subagents (`ctx.subagents`): `runningJobs`, `untilQuiet`, `killJobs`, `collectJobs`, `stopSubagents`, `stopBackground`, `until`, and `cancelled`, the workers whose turn a stop of their subagents cancelled |
 | `src/infra/commands.ts` | `Commands`, the CLI transport: `run`; `api` and `pages`, limited to the configured repository and validated; `lark` as the bot; `git`. `CliError` carries the code a command's output reports, such as a GitHub HTTP status, and a command that prints nothing fails with how it ended, never with its arguments; `validItems` skips and counts the malformed items of a list |
+| `src/infra/process.ts` | The process adaptation both platforms share: `resolveProgram` finds a bare name on `PATH` with `PATHEXT` on Windows, `spawnArgv` turns a program and its arguments into the argv a provider spawns (a `.cmd`/`.bat` through `ComSpec`, a `.ps1` through `pwsh`), `quoteForCmd` quotes for `cmd /s /c`, and `samePath`, `splitPath`, `joinPath`, `pathOf` and `mergeEnv` keep `PATH` and environment keys treated the way the platform does. Quoting is a call convention, not a boundary, and a batch file cannot carry a literal `%` |
+| `src/infra/windows-shim.ts` | The batch bodies of the Windows worker shims: `forwardingBody` removes the shim's own directory from `PATH` before running the real CLI, reading its own directory from `%~dp0` because `cmd` reads a batch file in the console code page rather than as UTF-8; `refusalFor` prints a message on stderr and exits 1; `batchName` names the file. POSIX keeps its `#!/bin/sh` shim |
+| `src/infra/prepare.ts` | `prepareArgv` runs a configured `executor.prepare` command: `sh -c` on POSIX and PowerShell (`pwsh`, else `powershell`) with `-Command` on Windows, unless `executor.shell` names one. A command written for the other platform is not translated. `powershellOnPath` names a missing PowerShell instead of failing with ENOENT |
 | `src/infra/environment.ts` | The agent's process environment: command shims, the git configuration and credential helper, `runAsWorker`, and the checks of the environment and of a Ticket's directory |
 | `src/infra/paths.ts` | The package's root, where packaged files are |
 | `src/infra/text.ts` | Word counts and the chat message limit, `fill` and `sameName` |
@@ -374,6 +377,13 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/feishu-read.ts` | The `feishu/` reads of a Trigger's message, its root, parent and topic, and `feishuThreadContext`, which gives them to assessments with their images |
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
+| `src/sources/dsh.ts` | The `dsh` kind and plugin entry, exported as `./dsh-watch`: a DSH Session as a Thread, whose human messages may originate work; the reread loop that recovers a message a live listener missed |
+| `src/sources/dsh-trigger.ts` | A Session message as a Trigger: one Session is one Thread, the actor is `local-user`, and a message this plugin wrote is never a request of its own |
+| `src/sources/dsh-channel.ts` | The `dsh` Channel: a reply injected into the Session's history without waking its model, answered `gone` only when no such Session is loaded |
+| `src/app/progress-watch.ts` | The deterministic progress monitor: the three times a Ticket has (activity, evidence, report) and the diagnosis each silence earns |
+| `src/app/progress-review.ts` | The bounded model review a `no_progress` diagnosis triggers, and the rules that make an invented citation or a missing answer `unknown` |
+| `src/app/model-watch.ts` | The model layer a watchdog checks: the models the settings name against the host catalog, and the line `status.ps1` prints |
+| `src/sources/dsh-read.ts` | Reads a Session's stored log through `sessionMessages`, and gives assessments its conversation through `dshThreadContext`, without tool results, system prompts or reasoning |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -436,6 +446,15 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/cards.spec.ts` | The rules the built-in text must state, file by file |
 | `tests/model-surface.spec.ts` | Everything models read: tools, prompts, skills and inputs, checked against the tool schemas, the execution environment and the glossary, within a size budget per role |
 | `tests/deployment.spec.ts`, `tests/environment.spec.ts`, `tests/index.spec.ts` | The plugin configuration and setup, the agent's process environment, the plugin entry |
+| `tests/process.spec.ts`, `tests/prepare.spec.ts` | The platform process adaptation, and the interpreter a `prepare` command runs under |
+| `tests/argv-roundtrip.spec.ts` | What a batch file actually receives: every argument shape is run through the real spawn path and its argv compared, which is what showed `%` and `!` survive while a line break does not |
+| `tests/service-windows.spec.ts` | The Windows service script: the four status codes, the manual-stop marker, and an unreachable management API |
+| `tests/progress-watch.spec.ts` | Each diagnosis rule, the activity and evidence times, a widened window, and the route dropping healthy Tickets |
+| `tests/progress-review.spec.ts` | The review window and its budgets, an invented citation, a bad shape, a timeout, a failed call, and an empty window |
+| `tests/watchdog-route.spec.ts` | A diagnosis changes nothing, carries the windows it used, and answers nothing for moving or ended Tickets |
+| `tests/service-params.spec.ts` | The Windows service scripts take their state directory, address, log and time limit as parameters |
+| `tests/model-watch.spec.ts` | The model check: a named model on a failed provider, a retired model, an undeclared reasoning effort, and a catalog that could not be read |
+| `tests/dsh-source.spec.ts` | The `dsh` Source: a Session message as a Trigger, the Gate on a listed Session, its admission rows, its environment, the reread round and its cursor, and what a Session read returns |
 | `tests/service-script.spec.ts` | `scripts/dsh-superagent` against fake `ps`, `tmux` and `dsh` |
 | `tests/client.spec.tsx`, `tests/navigation.spec.ts`, `tests/controls.spec.tsx` | The client plugin's registration and polling, Session navigation and route memory, the local controls, and the panel's imports, which have no cycle |
 | `tests/panel-overview.spec.tsx`, `panel-source.spec.tsx`, `panel-trigger.spec.tsx`, `panel-eval.spec.tsx`, `panel-execution.spec.tsx` | Each page of the panel, against a fake management API answered by route |

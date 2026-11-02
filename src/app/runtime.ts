@@ -29,7 +29,7 @@ import { evalsHealth } from './views/overview.ts'
 import { TextCache } from './cache.ts'
 import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
-import { registerHttp, type HttpHost } from './http.ts'
+import { registerHttp, type HttpHost, type WatchdogView } from './http.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { eventNotice, followupNotice } from './notices.ts'
@@ -45,6 +45,9 @@ import { Settings } from './settings.ts'
 import { sourceContextOf, type SourceContextDeps } from './source-context.ts'
 import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
+import { watchModels } from './model-watch.ts'
+import { diagnoseAll, DEFAULT_WINDOWS } from './progress-watch.ts'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 
 // Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
@@ -199,6 +202,9 @@ export class Runtime extends Service implements SourceHost {
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
   private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
   private async initialize(): Promise<void> {
+    // The model check reads a catalog that costs a provider round trip, so it is read once here rather than on every
+    // state request; a watchdog polls that route and must not wait on a provider.
+    await this.readModelCatalog()
     // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
     this.disposers.push(registerHttp(this.ctx, this.httpHost()))
     if (!await this.setup.run(this.store.settings())) {
@@ -216,6 +222,19 @@ export class Runtime extends Service implements SourceHost {
     this.effects.start()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
+  /** The last model catalog read, kept so the state route can check the named models without an await. */
+  private modelCatalog?: ModelCatalog
+
+  /**
+   * Reads the model catalog and keeps it for modelsWatch, and reports a failed read as the check's own verdict.
+   * The state route is what a watchdog polls, so it must not depend on a request that could hang.
+   */
+  async readModelCatalog(): Promise<void> {
+    try { this.modelCatalog = await this.ctx.sessionController.modelCatalog() } catch (error) {
+      // A catalog that cannot be read leaves every named model unverifiable, which is what modelsWatch reports.
+      this.ctx.logger.warn('dsh-superagent cannot read the model catalog: %s', String(error))
+    }
+  }
   private httpHost(): HttpHost {
     const runtime = this
     const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
@@ -223,7 +242,23 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog() }
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: () => this.watchdogView() }
+  }
+  /**
+   * The progress diagnoses worth a person's attention.
+   *
+   * A worker slot is free when the executor holds fewer than the configured maximum, which is what lets a pending
+   * Assignment past the queue window be called a stuck launch rather than ordinary waiting. The Session lookup asks the
+   * host for the worker Session, so an Assignment that names one the host does not hold is reported instead of assumed
+   * alive.
+   */
+  watchdogView(): WatchdogView {
+    const settings = this.store.settings()
+    const checkedAt = now()
+    const entries = diagnoseAll({ tickets: this.store.tickets.open(), settings, now: Date.parse(checkedAt), slotFree: this.executor.activeCount() < settings.executor.maxWorkers,
+      sessionExists: sessionId => this.ctx.agents.get(sessionId as never) ? true : undefined })
+    return { checkedAt, entries, windows: { activityMs: DEFAULT_WINDOWS.activityMs, evidenceMs: DEFAULT_WINDOWS.evidenceMs } }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
