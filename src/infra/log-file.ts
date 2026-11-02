@@ -53,8 +53,16 @@ export class FileLog implements Logger {
 
   constructor(private readonly path: string, private readonly host?: HostLogger) {}
 
+  /**
+   * Records one line at info level.
+   *
+   * The entry point's startup line goes through here, and it is the marker that tells a person which run a later failure
+   * belongs to. Leaving it out of the file made the file never appear at all on this host: nothing else had run yet.
+   * Per-tick info is still what this must not carry, so the caller decides — the plugin calls `info` once per start.
+   */
   info(message: string, ...args: unknown[]): void {
     this.host?.info(message, ...args)
+    this.write('info', message, args)
   }
 
   warn(message: string, ...args: unknown[]): void {
@@ -73,7 +81,7 @@ export class FileLog implements Logger {
    * The write is queued rather than awaited: a caller logging a failure is usually inside a catch, and making that path
    * wait on a disk is how a small problem becomes a slow one. The queue keeps the order and the lines whole.
    */
-  private write(level: 'warn' | 'error', message: string, args: unknown[]): void {
+  private write(level: 'info' | 'warn' | 'error', message: string, args: unknown[]): void {
     const line = `${new Date().toISOString()} ${level.toUpperCase()} ${format(message, args)}\n`
     this.queue = this.queue.then(async () => {
       try {

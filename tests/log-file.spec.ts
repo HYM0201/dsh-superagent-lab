@@ -12,22 +12,26 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMo
 const lines = (path: string): string[] => readFileSync(path, 'utf8').split('\n').filter(Boolean)
 
 describe('the file a deployment writes its failures to', () => {
-  it('writes a warning and a failure, and keeps info out of the file', async () => {
+  it('writes info, a warning and a failure, with a timestamp and the level on every line', async () => {
     const log = fileLog(dir)
     log.info('ready')
     log.warn('cannot read the catalog: %s', 'boom')
     log.error('restart failed: %s', new Error('gone').message)
     await log.flush()
-    // Info is what a per-tick line would be, and it would bury the line worth reading; the host logger still has it.
+    // Info reaches the file because the entry point's startup line is what tells a person which run a later failure
+    // belongs to; leaving it out made the file never appear, since nothing else had run yet.
     const written = lines(join(dir, 'superagent.log'))
-    expect(written).toHaveLength(2)
-    const [first, second] = written
+    expect(written).toHaveLength(3)
+    const [first, second, third] = written
     expect(first).toBeDefined()
     expect(second).toBeDefined()
-    expect(first).toContain('cannot read the catalog: boom')
-    expect(first).toContain(' WARN ')
-    expect(second).toContain('restart failed: gone')
-    expect(second).toContain(' ERROR ')
+    expect(third).toBeDefined()
+    expect(first).toContain(' INFO ')
+    expect(first).toContain('ready')
+    expect(second).toContain(' WARN ')
+    expect(second).toContain('cannot read the catalog: boom')
+    expect(third).toContain(' ERROR ')
+    expect(third).toContain('restart failed: gone')
     // A timestamp leads every line, so two runs in one file are still tellable apart.
     expect(first).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
   })
