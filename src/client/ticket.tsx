@@ -46,12 +46,12 @@ function Details({ icon, title, open = false, children }: { icon: IconName; titl
 /** The detail's dispatch history, newest first as the host serves it: when each ran, how it ended, and how its report opened. */
 function Assignments({ ticket }: { ticket: TicketPageView }) {
   const { t } = usePanel()
-  const { assignmentHistory } = ticket
+  const { assignmentHistory, assignmentCount } = ticket
   if (!assignmentHistory.length) return <Hint>{t('assignmentHistoryEmpty')}</Hint>
   const report = (state: string) => t('assignmentReportShort', { state: valueLabel(t, 'report', state) })
   return <>
-    {ticket.assignments.length > assignmentHistory.length && <Hint>{t('assignmentHistoryTruncated',
-      { total: String(ticket.assignments.length), count: String(assignmentHistory.length) })}</Hint>}
+    {assignmentCount > assignmentHistory.length && <Hint>{t('assignmentHistoryTruncated',
+      { total: String(assignmentCount), count: String(assignmentHistory.length) })}</Hint>}
     <ul className="dt-list">{assignmentHistory.map(item => <li key={item.id} className="dt-row">
       <Dot state={item.state === 'running' ? reportDot(item.report?.state) : 'idle'} label={valueLabel(t, 'assignment', item.state)} />
       <div className="dt-row-main">
@@ -166,7 +166,7 @@ export function TicketPage({ id }: { id: string }) {
     </Section>}
     <div className="dt-details">
       {/* Always shown: a ticket's dispatch history answers how often it ran and how each run ended, and reads as empty rather than absent. */}
-      <Details icon="queue" title={data.assignments.length ? `${t('assignmentHistory')} · ${data.assignments.length}`
+      <Details icon="queue" title={data.assignmentCount ? `${t('assignmentHistory')} · ${data.assignmentCount}`
         : t('assignmentHistory')} open><Assignments ticket={data} /></Details>
       {data.environment.length > 0 && <Details icon="settings" title={t('term.environment')}>
         <table className="dt-table"><tbody>{data.environment.map(variable => <tr key={variable.key} title={localized(t,

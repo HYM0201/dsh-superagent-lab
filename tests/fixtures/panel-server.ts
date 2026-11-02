@@ -216,10 +216,7 @@ const ticketDetail = (): TicketPageView => ({
   channels: [{ source: 'feishu', url: 'https://applink.feishu.cn/client/chat/open?openChatId=oc_1', label: { zh: '飞书消息',
     en: 'Feishu message' } },
     { source: 'github', url: 'https://github.com/acme/widgets/issues/42', label: { zh: 'GitHub #42', en: 'GitHub #42' } }],
-  assignments: [{ id: 'a1', state: 'ended', createdAt: '2026-09-22T00:00:00Z', startedAt: '2026-09-22T00:01:00Z',
-    endedAt: '2026-09-22T00:10:00Z', report: { state: 'blocked', summary: 'Needs the design file', at: '2026-09-22T00:09:00Z' } },
-    { id: 'a2', state: 'running', createdAt: '2026-09-22T00:11:00Z', startedAt: '2026-09-22T00:12:00Z',
-      report: { state: 'progress', summary: 'working', at: '2026-09-22T00:20:00Z' } }],
+    assignmentCount: 2,
   // As the host serves it: newest first and trimmed to what the history list shows.
   assignmentHistory: [{ id: 'a2', state: 'running', startedAt: '2026-09-22T00:12:00Z',
     report: { state: 'progress', summary: 'working' } },

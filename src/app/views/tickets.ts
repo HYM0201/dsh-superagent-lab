@@ -80,10 +80,11 @@ export function ticketDetail(host: ViewHost, id: string) {
     basis: basisFacts(ticket.mandate.basis, view.rule), paused: store.settings().paused,
     channels: ticket.channels.map(channel => channelLink(view, channel)),
     decision: decision ? decisionView(view, decision) : undefined,
-    // Every started Assignment ran in the ticket's one worker Session. A running assignment whose worker reported a non-progress state has finished its turn unless a human response resumed the ticket.
-    assignments: ticket.assignments.map(assignment => ({ ...assignment, ...assignment.startedAt ? { ref: workerSessionId(ticket.id) } : {},
-      ...assignment.state === 'running' && assignment.report && assignment.report.state !== 'progress' && stage !== 'working'
-        ? { turnEndedAt: assignment.report.at } : {} })),
+    // The count the page needs to say "latest N of M", and nothing else: the rows themselves come from `assignmentHistory`
+    // below. It used to carry every Assignment whole, each with an untruncated report, so the response grew with the
+    // Ticket's age while the comment above claimed it was bounded — measured, a response held both the full list and the
+    // truncated one, which is strictly more bytes than before.
+    assignmentCount: ticket.assignments.length,
     // What the detail's history list shows, newest first: the times it ran, how it ended, and the opening of its report, with
     // nothing that only the worker Session or the store needs.
     assignmentHistory: ticket.assignments.slice(-ASSIGNMENT_HISTORY).reverse().map(assignment => ({ id: assignment.id,
