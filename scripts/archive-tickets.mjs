@@ -130,6 +130,10 @@ export function destination(root, directory, id) {
   if (typeof directory !== 'string' || directory === '') return { problem: 'no directory recorded' }
   if (!isAbsolute(directory)) return { problem: 'directory is not absolute' }
   const source = resolve(directory)
+  // A deployment that shares one directory records the root itself as every Ticket's directory. Saying "outside the
+  // execution root" for that would send a person looking for a path mistake that is not there; the honest answer is
+  // that there is nothing per-Ticket to move, and that archiving is meaningless until the deployment stops sharing.
+  if (source === resolve(root)) return { problem: 'the deployment shares one directory for every Ticket, so nothing is per-Ticket to archive' }
   if (!within(root, source)) return { problem: 'directory is outside the execution root' }
   const archive = join(root, ARCHIVE)
   if (source === archive || within(archive, source)) return { problem: 'already archived' }

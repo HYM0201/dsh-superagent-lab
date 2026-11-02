@@ -39,6 +39,8 @@ it('takes the absolute form it is given and refuses a directory outside the root
   expect(destination(work, 'relative/ticket', 'a')).toMatchObject({ problem: 'directory is not absolute' })
   expect(destination(work, '', 'a')).toMatchObject({ problem: 'no directory recorded' })
   expect(destination(work, join(work, '_archive', 'ticket'), 'a')).toMatchObject({ problem: 'already archived' })
+  // A deployment that shares one directory records the root itself; that is not a path mistake and must say so.
+  expect(destination(work, work, 'a')).toMatchObject({ problem: 'the deployment shares one directory for every Ticket, so nothing is per-Ticket to archive' })
 })
 
 it('keeps both Tickets when two directories share a basename, rather than skipping the second forever', () => {
