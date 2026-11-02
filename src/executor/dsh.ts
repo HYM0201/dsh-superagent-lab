@@ -220,6 +220,14 @@ export class WorkerSlots {
  */
 export class DshExecutor implements Executor {
   private readonly disposers: (() => void)[] = []
+  /**
+   * Prepares in flight, keyed by directory.
+   *
+   * Two launches that start together both see a directory missing and both run the prepare command; the second one fails
+   * a Ticket that would have succeeded had it waited. A shared root makes that the common case rather than a rare one,
+   * because every Ticket names the same directory, so the work is joined rather than repeated.
+   */
+  private readonly preparing = new Map<string, Promise<void>>()
   private readonly slots: WorkerSlots
   /** Transient failure counts tried so far: keyed by `assignment.id` for worker turns and `launch:<assignment.id>` for launches. */
   private readonly transient = new Map<string, number>()
@@ -260,7 +268,20 @@ export class DshExecutor implements Executor {
    * A failed prepare command throws `PrepareFailed`, which is not retried automatically; an empty directory it left is removed, a non-empty one kept.
    * @throws PrepareFailed with the command's output when the prepare command fails.
    */
-  private async prepareDirectory(ticket: Ticket): Promise<void> {
+  /**
+   * Runs `work` once for a directory, whichever launch arrives first; a later one waits on the same promise.
+   *
+   * The entry is removed when the work settles, so a failure is not cached: a Ticket whose prepare failed is retried by a
+   * person, and the retry has to try again rather than join a promise that already rejected.
+   */
+  private async prepareOnce(directory: string, work: () => Promise<void>): Promise<boolean> {
+    const running = this.preparing.get(directory)
+    if (running) { await running; return false }
+    const started = work().finally(() => this.preparing.delete(directory))
+    this.preparing.set(directory, started)
+    await started
+    return true
+  }  private async prepareDirectory(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory ?? ''
     await mkdir(dirname(directory), { recursive: true })
     const command = this.host.store.settings().executor.prepare.trim()
@@ -483,10 +504,16 @@ export class DshExecutor implements Executor {
     const workspace = ticket.execution?.directory ?? ''
     if (!current()) return
     // Prepare the workspace directory once; an existing directory counts as already prepared, including worktrees created before `prepare` commands existed.
-    if (!await stat(workspace).then(() => true, () => false)) {
+    //
+    // The check and the prepare are one step per directory, not per Ticket: two launches that start together both see the
+    // directory missing and both run the command, and the second one fails a Ticket that would have succeeded had it
+    // waited. Under a shared root that is the common case rather than a rare one, because every Ticket names the same
+    // directory. `prepareOnce` reports whether this call did the work or joined one already doing it.
+    await this.prepareOnce(workspace, async () => {
+      if (await stat(workspace).then(() => true, () => false)) return
       await this.prepareDirectory(ticket)
-      if (!current()) return
-    }
+    })
+    if (!current()) return
     if (!current()) return
     const sessionId = workerSessionId(ticket.id)
     // The kind the accept recorded picks the model, and the choice is made here rather than inside `ensure` because this
