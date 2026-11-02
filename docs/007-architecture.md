@@ -454,6 +454,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/progress-watch.spec.ts` | Each diagnosis rule, the activity and evidence times, a widened window, and the route dropping healthy Tickets |
 | `tests/review-model.spec.ts`, `tests/review-suspects.spec.ts` | The real review call: the routed model and answer budget it sends, the deltas it joins, the failed finish it refuses, and how each verdict rewrites a diagnosis |
 | `tests/progress-review.spec.ts` | The review window and its budgets, an invented citation, a bad shape, a timeout, a failed call, and an empty window |
+| `tests/watchdog-live.spec.ts` | The diagnosis run against a real stored Ticket with its clock moved back, which is how it found that an absent evidence time read as infinity and called a three-minute worker stagnant |
 | `tests/watchdog-route.spec.ts` | A diagnosis changes nothing, carries the windows it used, and answers nothing for moving or ended Tickets |
 | `tests/service-params.spec.ts` | The Windows service scripts take their state directory, address, log and time limit as parameters |
 | `tests/model-watch.spec.ts` | The model check: a named model on a failed provider, a retired model, an undeclared reasoning effort, and a catalog that could not be read |

@@ -166,13 +166,21 @@ export function diagnose(ticket: Ticket, input: WatchInput): ProgressEntry {
     const exists = input.sessionExists(sessionId)
     if (exists === false) return { ...base, status: 'session_missing', reason: `Assignment ${assignment.id} names Session ${sessionId}, which the host does not hold` }
   }
+  // Activity is checked before evidence because it is the weaker claim: any event at all explains the silence, and a
+  // worker that is visibly doing something must not be called stagnant just because it has not delivered a result yet.
   if (since(activity) >= windows.activityMs) {
     return { ...base, status: 'suspect', reason: `No event for ${Math.round(since(activity) / 1000)}s; a long tool or subagent may explain it` }
   }
-  if (since(evidence) >= windows.evidenceMs) {
-    return { ...base, status: 'no_progress', reason: `No task evidence for ${Math.round(since(evidence) / 1000)}s; a progress report alone does not count` }
+  // An absent evidence time is not an infinitely old one: a worker that never delivered an Input and never reported a
+  // result simply has no evidence yet, and its age is the Assignment's age rather than a number that outranks every
+  // window. Measuring from the Assignment keeps a young worker out of `no_progress` and a long-running one inside it.
+  const evidenceAge = evidence === undefined ? since(at(assignment.startedAt) ?? at(assignment.createdAt)) : since(evidence)
+  if (evidenceAge >= windows.evidenceMs) {
+    return { ...base, status: 'no_progress', reason: evidence === undefined
+      ? `No task evidence yet after ${Math.round(evidenceAge / 1000)}s; a progress report alone does not count`
+      : `No task evidence for ${Math.round(evidenceAge / 1000)}s; a progress report alone does not count` }
   }
-  return { ...base, status: 'moving', reason: `Activity ${Math.round(since(activity) / 1000)}s ago, evidence ${Math.round(since(evidence) / 1000)}s ago` }
+  return { ...base, status: 'moving', reason: `Activity ${Math.round(since(activity) / 1000)}s ago, evidence ${evidence === undefined ? 'none yet' : `${Math.round(since(evidence) / 1000)}s ago`}` }
 }
 
 /**
