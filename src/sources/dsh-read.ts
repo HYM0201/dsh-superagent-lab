@@ -46,16 +46,21 @@ export async function sessionMessages(persistence: SessionPersistence, sessionId
  * hang context on a turn. A Session stores them as `user/message` events beside the person's own words, so a reader that
  * treated every such event as a request asked the model to judge 27 notes for every 11 things a person actually said —
  * measured on this host, and enough slow judgements to make the whole round time out.
+ *
+ * `dsh-mnemon` is here because that plugin writes its memory snapshot and its recall note as `user/message` events
+ * with that kind, and nothing in them is a person's words: measured on one Session, four of its six Triggers were
+ * Mnemon and Hindsight notes, each one spending a model call to be judged and ignored.
  */
-const INJECTED_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'agent-instructions', 'model-selection'])
+const INJECTED_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'agent-instructions', 'model-selection',
+  'dsh-mnemon'])
 
 /** Whether a message event's source marks it as context a plugin or the harness attached, not a person's words. */
 function injected(source: { kind: string; plugin?: unknown } | undefined): boolean {
   if (!source) return false
   if (INJECTED_KINDS.has(source.kind)) return true
   // Any plugin's own note is context it attached; a plugin that speaks on a person's behalf would set `human` itself,
-  // and none of the ones installed here does.
-  return source.kind === 'plugin'
+  // and none of the ones installed here does. Plugins name themselves either `plugin` or `plugin:<name>`.
+  return source.kind === 'plugin' || source.kind.startsWith('plugin:')
 }
 
 function collect(event: SessionEvent, messages: SessionMessage[]): void {

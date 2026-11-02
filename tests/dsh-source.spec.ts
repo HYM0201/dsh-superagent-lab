@@ -161,8 +161,12 @@ describe('reading a Session', () => {
     const events = [
       { type: 'user/message', seq: 1, time: 10, data: { id: 'm1', content: [{ type: 'text', text: '跑一下测试' }], source: { kind: 'user' } } },
       { type: 'user/message', seq: 2, time: 11, data: { id: 'm2', content: [{ type: 'text', text: 'Time sampled' }], source: { kind: 'time-context' } } },
+      // Mnemon names its memory snapshot and its recall note `dsh-mnemon`; measured on one Session those were four of
+      // its six Triggers.
       { type: 'user/message', seq: 3, time: 12, data: { id: 'm3', content: [{ type: 'text', text: 'memory' }], source: { kind: 'dsh-mnemon' } } },
       { type: 'user/message', seq: 4, time: 13, data: { id: 'm4', content: [{ type: 'text', text: 'repo notes' }], source: { kind: 'plugin', plugin: 'hindsight' } } },
+      // A plugin may also name itself `plugin:<name>`, which is the form Hindsight writes.
+      { type: 'user/message', seq: 5, time: 14, data: { id: 'm5', content: [{ type: 'text', text: 'curated pages' }], source: { kind: 'plugin:hindsight', form: 'recall' } } },
     ]
     const persistence = { open: async () => ({ read: async (offset: number) => ({ events: offset === 0 ? events : [] }),
       [Symbol.asyncDispose]: async () => {} }) }
@@ -170,7 +174,7 @@ describe('reading a Session', () => {
     // Any kind not named as context stays a person's message, because a plugin that speaks for a person is one this
     // filter must not swallow.
     expect(messages.map(message => [message.id, message.from]))
-      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'user'], ['m4', 'injected']])
+      .toEqual([['m1', 'user'], ['m2', 'injected'], ['m3', 'injected'], ['m4', 'injected'], ['m5', 'injected']])
   })
 })
 
