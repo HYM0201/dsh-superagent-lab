@@ -155,3 +155,48 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 **正确做法**：临时脚本写文件再跑，跑完删掉。别在 PowerShell 里用 `node -e` 拼复杂 JS。
 
 今晚这个错犯了三次（`tmp-*.cjs` 那批就是这么来的）。
+## 14. `fs.rmSync` 的 `maxRetries` 不对 EPERM 重试
+
+```js
+rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
+// 实测：11.7 秒后仍然抛 EPERM
+```
+
+它只对 `ENOTEMPTY`（目录非空）重试，**不对权限拒绝重试**。Windows 上「刚关闭的数据库」「刚结束的子进程」会让目录暂时不可删，这时只能自己写循环等。
+
+**判断方式**：`try { rmSync(...) } catch (e) { e.code === 'EPERM' }` 加计时。等 1 秒还失败就是没重试。
+
+**正确做法**：`tests/fixtures/remove.ts` 的 `removeTree`，固定间隔重试 20 次。
+
+## 15. Windows 上构造不出「文件被打开导致删不掉目录」
+
+实测 6 种场景，只有 SQLite 不关闭才产生 EPERM：
+
+| 场景 | 结果 |
+|---|---|
+| 空目录 | 首次成功 |
+| 写入文件 | 首次成功 |
+| 文件打开后关闭 | 首次成功 |
+| **SQLite 打开不关闭** | **EPERM** |
+| SQLite 关闭 | 首次成功 |
+| SQLite + WAL | 首次成功 |
+
+而且 `removeTree` 是同步阻塞的，**单进程内定时器永远不会触发**，所以「等待期间由另一个东西释放句柄」这个场景无法在测试里构造。
+
+**正确做法**：用注入式测试（`removeTree(path, { remove, wait })`），注入抛 EPERM 的函数，精确验证重试次数与间隔。
+
+## 16. 搜组件要搜属性名，不是组件名
+
+我在面板里找布尔开关，搜 `Switch`、`checkbox`、`Toggle` 都没结果，就下了「面板没有开关组件」的结论。
+
+实际 `settings-kit.tsx:64` 早就有 `SwitchRow`，**搜 `checked` 才找到**。
+
+**判断方式**：找一个已知的布尔 UI（比如 Source 的「启用」开关），看它用什么组件。
+
+## 17. 改大文件前先恢复，然后一次只做最小改动
+
+我今天改 `src/executor/dsh.ts` 连续 4 次把结构改坏：删掉函数签名、括号不配平、字段重复声明。每次修补又引入新问题。
+
+最后 `git checkout -- src/executor/dsh.ts` 恢复，然后只改 3 行（import、字段、委托），一次成功。
+
+**判断方式**：如果已经连续修 2 次还没修好，停下来恢复重做，不要继续补。
