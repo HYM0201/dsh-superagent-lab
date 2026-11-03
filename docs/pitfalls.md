@@ -155,18 +155,24 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 **正确做法**：临时脚本写文件再跑，跑完删掉。别在 PowerShell 里用 `node -e` 拼复杂 JS。
 
 今晚这个错犯了三次（`tmp-*.cjs` 那批就是这么来的）。
-## 14. `fs.rmSync` 的 `maxRetries` 不对 EPERM 重试
+## 14. `fs.rmSync` 的 `maxRetries` **会**对 EPERM 重试，但对同进程句柄无效
 
-```js
-rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
-// 实测：11.7 秒后仍然抛 EPERM
-```
+我先写的是反过来的结论，被评审当场证伪。实测（子进程持 SQLite，500ms 后关）：
 
-它只对 `ENOTEMPTY`（目录非空）重试，**不对权限拒绝重试**。Windows 上「刚关闭的数据库」「刚结束的子进程」会让目录暂时不可删，这时只能自己写循环等。
+| `maxRetries` | 结果 | 累计等待 |
+|---|---|---|
+| 0 | 61ms 抛 | — |
+| 1 | 170ms 抛 | 51ms |
+| 2 | — | 164ms |
+| 3 | — | 328ms |
+| 5 | 542ms 成功 | 1104ms |
+| 20 | 531ms 成功 | 3393ms |
 
-**判断方式**：`try { rmSync(...) } catch (e) { e.code === 'EPERM' }` 加计时。等 1 秒还失败就是没重试。
+它**确实重试 EPERM，且指数退避**。原来那个「11.7 秒后仍然抛」的真实成因是另一件事：**同进程持着 SQLite 句柄，而 `removeTree` 用 `Atomics.wait` 阻塞事件循环，句柄永远不会被释放**——是死锁，不是没重试。
 
-**正确做法**：`tests/fixtures/remove.ts` 的 `removeTree`，固定间隔重试 20 次。
+**所以自写循环的理由不是「`maxRetries` 不管 EPERM」**，而是：① 要能对注入的失败精确断言次数与间隔；② 要对 `ENOTDIR` 这类不该重试的错误立即抛出（`maxRetries` 不区分）。
+
+**判断方式**：写探针，用子进程持句柄 + 不同 `maxRetries` 计时，别照抄别人的结论。
 
 ## 15. Windows 上构造不出「文件被打开导致删不掉目录」
 
@@ -176,14 +182,16 @@ rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
 |---|---|
 | 空目录 | 首次成功 |
 | 写入文件 | 首次成功 |
+| **普通文件 `fs.openSync` 持着** | **首次成功** ← Windows 允许删被打开的文件 |
 | 文件打开后关闭 | 首次成功 |
 | **SQLite 打开不关闭** | **EPERM** |
 | SQLite 关闭 | 首次成功 |
-| SQLite + WAL | 首次成功 |
 
-而且 `removeTree` 是同步阻塞的，**单进程内定时器永远不会触发**，所以「等待期间由另一个东西释放句柄」这个场景无法在测试里构造。
+我第一版「真 EPERM」用例就是用普通文件开的，写完先跑探针，输出 `A plain-file child: removed WITHOUT retry` —— 那条测试永远不会遇到 EPERM，等于没测。改成 SQLite 句柄后 `B sqlite child: removed after 353 ms` 才成立。
 
-**正确做法**：用注入式测试（`removeTree(path, { remove, wait })`），注入抛 EPERM 的函数，精确验证重试次数与间隔。
+**判断方式**：写测试前先写探针跑一遍，看到真错误码再落测试。
+
+**正确做法**：注入式测试（`removeTree(path, { remove, wait })`）验次数与间隔；另用子进程持 SQLite 验「真 EPERM 也能过」。
 
 ## 16. 搜组件要搜属性名，不是组件名
 
@@ -200,3 +208,21 @@ rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
 最后 `git checkout -- src/executor/dsh.ts` 恢复，然后只改 3 行（import、字段、委托），一次成功。
 
 **判断方式**：如果已经连续修 2 次还没修好，停下来恢复重做，不要继续补。
+
+## 18. 反向验证不红，往往是 fixture 太「诚实」
+
+今天有两次「删掉实现，测试仍然全绿」：
+
+1. `tests/archive-restore.spec.ts` 四条全在直接调导出的 `restoreArchived()`，删掉 `launch()` 里那行调用，6 条全绿。补了 `tests/archive-resume.spec.ts`（真 Runtime、真 executor）才守住调用点。
+2. 重建 worker Session 时不记模型，删掉 `recordModel` 那行，`assignment-model` 3 条仍全绿。成因是 `tests/fixtures/host.ts:257` 的 `resolveCallConfig: vi.fn(async value => value)` 是恒等返回——两次解析必然同值，测试分不出「记了第二次」与「沿用第一次」。
+
+**判断方式**：每写一条「某处调用/某次解析生效」的测试，就删掉那一处跑一遍。若不红，问自己「fixture 让两种实现产生了相同的可观察结果吗」。
+
+**修法**：让 fixture 的返回值**会变**（`mockImplementation(async value => ({ ...value, model: 'runner-after' }))`），或直接断言调用次数。
+
+## 19. 断言错误要用 message，不是 code
+
+`UserError` 抛出的 `message` 是英文文案，不是错误码。`rejects.toThrow('routeCleared')` 永远不红。
+
+**判断方式**：失败信息里贴出实际 message，照抄它的片段。
+

@@ -412,6 +412,9 @@ export class DshExecutor implements Executor {
           // Recreate the worker session if it was externally deleted.
           if (!this.host.context.agents.get(sessionId as SessionId)) {
             const route = await this.workerModel(ticket)
+            // The Session being rebuilt may pick a different candidate than the launch did — a provider that was down then
+            // can be up now — so what is recorded follows the choice, rather than the name the launch first aimed at.
+            this.recordModel(ticket.id, assignment.id, route)
             await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', route.model)
           }
           if (input) await this.deliverInput(ticket, assignment, input)
