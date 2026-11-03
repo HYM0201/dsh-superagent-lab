@@ -343,3 +343,42 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 **判断方式**：重启前先比 `git log -1` 的提交时间与 `lib/index.js` 的 mtime。前者新于后者 → 先 `pnpm build` 再让用户重启。
 
 **附带教训**：验证构建产物里有没有某段代码，用 `Get-ChildItem lib -Recurse` 全量搜，不要只 grep `lib/index.js` —— 我因此误判过一次（标记其实在 `lib/dsh-watch.js` 第 16 行）。
+
+## 34. acknowledgement 天然拦不住会话 agent，因为它必须等判定
+
+一次真实的端到端测量（2026-11-03 18:59，绑定会话 `session-eee96575`，消息「在 H:\study 建 ok.txt」）：
+
+| 阶段 | 时刻 | 相对人说话 |
+|---|---|---|
+| 人说话 → Trigger 入库 | 18:59:10.931 | 0 秒 |
+| **会话 agent 第一次动手** | 18:59:31.077 | **+20.1 秒** |
+| Eval 判定完成 → Decision | 18:59:38.905 | +28.0 秒 |
+| 工单创建 + acknowledgement 入队 | 18:59:38.905 | +28.0 秒 |
+| 注入实际到达会话 | 18:59:54.395 | +43.5 秒 |
+
+**acknowledgement 晚于会话 agent 动手 23.3 秒**。这不是实现把它排太后：`create()` 第 79 行已把它放在 `executor.start` 之前。它晚是因为**它必须等 Eval 出结果**，而 Eval 是一次 LLM 调用，28 秒。
+
+**修法**：`intake.ts` 在 `queueForEval` 前写一条 `notice`（`HOLD_OFF`），说「正在评估，别动手」。它拿到的是 28→43 这段（15 秒），**拿不到前 20 秒**——那 20 秒是 DSH 自身启动，superagent 那时还没读到消息。
+
+**判断方式**：任何「让人停手」的机制，只要它要等判定结果，就一定晚于会话 agent 的第一个动作。要更早就只能提前说一句不带结论的话。
+
+## 35. 加一条 notice 会连带改掉四处测试，而且失败原因各不相同
+
+加 `HOLD_OFF` 后四条约红，但**每条的失败理由都不同**，不能一起改：
+
+1. `core-engine`「accept creates a ticket…」—— `expect(h.outbox).toEqual([ack])` 现在多了 notice。改为同时列两条，**并按顺序验证 notice 在前**（顺序就是语义：晚于 ack 就失去意义）。
+2. 同文件「records an accept…」—— 该用例故意让 accept 失败，`expect(h.outbox).toEqual([])`。但它收到了人的消息，所以 notice 照样发出。改成只断言那条 notice。
+3. 同文件「takes a new ticket's origin…」—— 混合批次（人 + bot），断言 ack。只有人的消息该有 notice，bot 的不该。
+4. `runtime`「relays an explicit member mention…」—— 用 `find(args => args[1] === '+messages-reply')` 找**第一条**回复，notice 把它挤掉了。改为按正文 `收到，修复回归。` 找。
+
+还有第五条更隐蔽：`expect(h.outbox.map(m => m.text)).toEqual(['ok'])` 断言"正文只有确认文本"。**notice 不是 acknowledgement**，正确改法是先 `filter(m => m.kind === 'acknowledgement')` 再比正文，而不是把 notice 的文本塞进期望数组。
+
+**判断方式**：加一条新消息时，先跑相关 spec，逐条读**失败断言的含义**再改。四处一起"把期望值补上"会掩盖掉顺序、过滤、定位这三类不同问题。
+
+## 36. 单条测试自己的预算也会不够，但改它和改全局是两回事
+
+`tests/runtime.spec.ts` 那条 launch backoff 自带 `, 30_000)`。单跑 17.5 秒，4 个 worker + 0.45 GB 可用内存时**超过 30 秒**，连红三次。
+
+§31 说「不要调大 `testTimeout`」，指的是**全局默认 5000**——那会让所有本该快的测试都变松。改某一条自己声明的预算不是同一类：它是按空闲机器定的，而它的工作量（6 次 `runtime.pump`）在全量并发时真的更大。
+
+改到 `60_000` 后全量过。**界线**：单条预算可以按它自己的工作量调整，全局默认不动；如果某条真需要 60 秒而它的工作量并不比别人大，那是性能问题，不是预算问题。
