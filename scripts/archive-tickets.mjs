@@ -197,6 +197,9 @@ export function run({ dryRun, days, root, database }) {
   if (moved === 0 && skipped === tickets.length && tickets.length > 0 && rootMismatch > 0) {
     throw new UsageError(`every Ticket was outside ${root}; point --root and --database at the same deployment`)
   }
+  // The window is said out loud because a sweep that finds nothing looks identical to a sweep with nothing to do:
+  // the default is "ended more than three days ago", so a deployment whose Tickets are all today scans zero.
+  console.log(`window=${days} day(s) before ${new Date(cutoff).toISOString()}`)
   console.log(`scanned=${tickets.length} moved=${moved} skipped=${skipped}`)
 
   }

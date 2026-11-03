@@ -85,3 +85,21 @@ it('fails instead of reporting a clean sweep when --root and the database descri
   const elsewhere = join(root, 'somewhere-else')
   expect(() => run({ dryRun: true, days: 1, root: elsewhere, database })).toThrow('point --root and --database at the same deployment')
 })
+
+it('names the window it scanned, so an empty sweep is not mistaken for a finished one', () => {
+  // The default keeps Tickets from the last three days, so a deployment whose Tickets are all today scans zero and looks
+  // identical to one with nothing to do. Measured before the line existed: `--dry-run` printed `scanned=0 moved=0
+  // skipped=0` and nothing said which window produced it.
+  const printed: string[] = []
+  const original = console.log
+  console.log = (...parts: unknown[]) => { printed.push(parts.join(' ')) }
+  try {
+    const work = join(root, 'window')
+    mkdirSync(join(work, 'ticket'), { recursive: true })
+    const database = seeded([{ id: 'eeeeeeee44', directory: join(work, 'ticket') }])
+    run({ dryRun: true, days: 3, root: work, database })
+  } finally {
+    console.log = original
+  }
+  expect(printed.some(line => line.startsWith('window='))).toBe(true)
+})
