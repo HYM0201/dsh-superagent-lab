@@ -12,6 +12,9 @@ import { executionRoot, ticketDirectory } from '../src/app/execution-environment
 
 const settings = (patch: Record<string, unknown>) => SettingsSchema.parse({ executor: patch })
 const stateDir = 'E:\\dsh\\state\\superagent'
+// The rule under test takes the form each platform writes, so the fixtures do too: a Windows literal would be refused on
+// POSIX and the spec would fail for the wrong reason.
+const place = (name: string): string => process.platform === 'win32' ? `H:\\${name}` : `/${name}`
 
 describe('the ticket directory', () => {
   it('names a directory after the Ticket by default, which keeps two Tickets apart', () => {
@@ -24,9 +27,9 @@ describe('the ticket directory', () => {
     expect(ticketDirectory(current, stateDir, 'a')).not.toBe(ticketDirectory(current, stateDir, 'b'))
   })
   it('works in the root itself when the deployment shares one directory', () => {
-    const shared = settings({ directory: 'H:\\dsh-workspace\\_superagent-tickets', shareDirectory: true })
+    const shared = settings({ directory: place('dsh-workspace/_superagent-tickets'), shareDirectory: true })
     const root = executionRoot(shared, stateDir)
-    expect(root).toBe('H:\\dsh-workspace\\_superagent-tickets')
+    expect(root).toBe(place('dsh-workspace/_superagent-tickets'))
     // The point of the setting: every Ticket resolves to the one path, so DSH registers one workspace and the sidebar
     // lists one entry instead of one per Ticket.
     for (const name of ['a', 'b', 'fix-login']) expect(ticketDirectory(shared, stateDir, name)).toBe(root)
@@ -59,8 +62,8 @@ it('runs prepare once for the first Ticket, because an existing directory counts
   // The executor skips `prepare` when the directory already exists (see `launch` in `src/executor/dsh.ts`). Under the
   // default that is once per Ticket, since each has its own directory; under a shared root it is once for the whole
   // deployment. Asserting the premise here keeps the comment in `policy.ts` honest.
-  const shared = SettingsSchema.parse({ executor: { directory: 'H:\\shared', shareDirectory: true } })
-  const separate = SettingsSchema.parse({ executor: { directory: 'H:\\separate' } })
+  const shared = SettingsSchema.parse({ executor: { directory: place('shared'), shareDirectory: true } })
+  const separate = SettingsSchema.parse({ executor: { directory: place('separate') } })
   const sharedPaths = ['a', 'b'].map(name => ticketDirectory(shared, stateDir, name))
   const separatePaths = ['a', 'b'].map(name => ticketDirectory(separate, stateDir, name))
   // One directory means the second Ticket finds it already there; two distinct directories mean each is new.
@@ -72,8 +75,8 @@ it('counts as part of the environment the panel alone may change', () => {
   // `orchestrator_settings_save` from a tool or a sync must not be able to point every future Ticket at one directory:
   // that is the same class of decision as the path itself, and a prompt-injected tool call is exactly what the guard
   // exists for. The guard compares a serialized projection, so the field has to be in it.
-  const before = SettingsSchema.parse({ executor: { directory: 'H:\\a', shareDirectory: false } })
-  const after = SettingsSchema.parse({ executor: { directory: 'H:\\a', shareDirectory: true } })
+  const before = SettingsSchema.parse({ executor: { directory: place('a'), shareDirectory: false } })
+  const after = SettingsSchema.parse({ executor: { directory: place('a'), shareDirectory: true } })
   // The projection is internal to `settings.ts`; what it must satisfy is that these two settings differ, which is the
   // property the guard relies on. Asserting the difference is asserting the guard's premise without copying its internals.
   expect(JSON.stringify([before.executor.directory, before.executor.prepare, before.executor.blockedCommands,

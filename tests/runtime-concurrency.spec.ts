@@ -920,13 +920,15 @@ describe('the Executor\'s parts', () => {
     expect(mandateInstructions({ strength: 'explicit' })).toBe('')
     // The setting has to reach the Ticket through `ticketExecution`, not only through the helper it calls: a test of the
     // helper alone stays green when this function is changed back to naming a directory per Ticket, which review found.
-    const shared = SettingsSchema.parse({ executor: { directory: 'H:\\shared', shareDirectory: true } })
-    const own = SettingsSchema.parse({ executor: { directory: 'H:\\own' } })
+      // Each platform writes its own absolute form, and the schema refuses the other, so the fixture follows the host.
+      const place = (name: string): string => process.platform === 'win32' ? `H:\\` + name : `/` + name
+      const shared = SettingsSchema.parse({ executor: { directory: place('shared'), shareDirectory: true } })
+      const own = SettingsSchema.parse({ executor: { directory: place('own') } })
     const accept = { kind: 'accept', title: 'Fix', scope: 'the typo', reason: 'r', name: 'fix-typo' } as never
     const sharedExecution = ticketExecution(ticket, accept, shared, '/state')
     const ownExecution = ticketExecution(ticket, accept, own, '/state')
-    expect(sharedExecution.directory).toBe('H:\\shared')
-    expect(ownExecution.directory).toBe(join('H:\\own', ownExecution.name))
+    expect(sharedExecution.directory).toBe(place('shared'))
+    expect(ownExecution.directory).toBe(join(place('own'), ownExecution.name))
     // The name survives either way: it labels the Ticket in prompts and in DSH_SUPERAGENT_NAME even when it is not a path.
     expect(sharedExecution.name).toBe(ownExecution.name)
     expect(sharedExecution.name).toBe('fix-typo-ticket-01234')
