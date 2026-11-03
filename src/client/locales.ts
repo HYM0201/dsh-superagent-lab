@@ -338,6 +338,8 @@ const TEXT = {
   'addressed.direct': ['私聊', 'Direct message'],
   executorIntro: ['执行器执行派工：每个工单一个执行器 Session 和执行目录。', 'The Executor runs Assignments: one Executor Session and directory per Ticket.'],
   executorModel: ['执行器模型', 'Executor model'],
+  shareDirectory: ['所有工单共用一个目录', 'One directory for every Ticket'],
+  shareDirectoryHint: ['开启后所有工单直接在执行目录里工作，侧边栏只列一项；代价是工单之间不再隔离，同名文件会互相覆盖，且 prepare 命令只在第一张工单运行时执行一次。', 'Every Ticket then works in the execution directory itself, so the sidebar lists one entry. The trade: Tickets are no longer isolated, a same-named file overwrites, and prepare runs once for the first Ticket only.'],
   routeTitle: ['按任务类型分配模型', 'A model per task kind'],
   routeHint: ['每种任务按偏好顺序尝试候选模型，第一个当前渠道可用的就用它；都不可用时回退到上面的执行器模型。留空表示该类没有偏好。', 'Each kind tries its candidates in order and takes the first the current channel can reach; when none can be reached it falls back to the executor model above. Leave a field empty for no preference.'],
   'route.code': ['代码（改源码、写脚本）', 'Code (change source, add a script)'],

@@ -264,3 +264,23 @@ it('saves a preferred model per task kind, and leaves the other candidates of th
   // The candidate behind the edited one survives the edit.
   expect(route.code[1]).toMatchObject({ provider: 'minimax', model: 'MiniMax-M3.1-Flash' })
 })
+it('turns the shared directory on from the Execution settings, and says what it costs', async () => {
+  // The setting existed but had no control, so a person could only change it through the API. This asserts the control
+  // is present, carries the warning in its description, and reaches the save.
+  await mount()
+  await click(tab(zh['tab.execution']))
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  const row = all('.dt-switch-row').find(candidate => candidate.textContent?.includes(zh.shareDirectory))
+  expect(row).toBeDefined()
+  // The cost is reachable where the decision is made: hovering the info tip names what sharing gives up.
+  const tip = row!.querySelector('.dt-info-tip, [aria-label]') as HTMLElement
+  await act(async () => { tip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(zh.shareDirectoryHint.slice(0, 20))
+  await act(async () => { tip.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })) })
+  const control = row!.querySelector('[role="switch"]') as HTMLElement
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  await click(control)
+  expect(control.getAttribute('aria-checked')).toBe('true')
+  await click(zh.save)
+  expect(server.settings.executor).toMatchObject({ shareDirectory: true })
+})
