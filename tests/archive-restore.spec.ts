@@ -6,7 +6,7 @@
  * on this host, a resumed Ticket's report vanished twice because the directory had been archived while it was ended.
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { restoreArchived } from '../src/executor/dsh.ts'
@@ -53,8 +53,35 @@ describe('a workspace an archive sweep took', () => {
     mkdirSync(join(root, 'shared'), { recursive: true })
     writeFileSync(join(root, 'shared', 'ticket-work.txt'), 'shared')
 
-    await restoreArchived(join(root, 'shared'))
+    await restoreArchived(join(root, 'shared'), '9f3e2d1c77aa0011')
 
     expect(existsSync(join(root, 'shared', 'ticket-work.txt'))).toBe(true)
+  })
+  it('finds a directory the sweep had to rename because another Ticket had the name', async () => {
+    // Two Tickets can produce one directory name. The sweep does not overwrite the first, it stores the second as
+    // `<name>-<ticket id, 8>`; a restore that only knew the plain name would leave that work in the archive and start the
+    // resumed worker in an empty directory.
+    const workspace = join(root, 'add-greeting-abc123')
+    mkdirSync(join(root, '_archive', 'add-greeting-abc123-9f3e2d1c'), { recursive: true })
+    writeFileSync(join(root, '_archive', 'add-greeting-abc123-9f3e2d1c', 'report.md'), 'the run that was archived second')
+    expect(existsSync(workspace)).toBe(false)
+
+    await restoreArchived(workspace, '9f3e2d1c77aa0011')
+
+    expect(existsSync(join(workspace, 'report.md'))).toBe(true)
+    expect(existsSync(join(root, '_archive', 'add-greeting-abc123-9f3e2d1c'))).toBe(false)
+  })
+  it('prefers the plain name when both are in the archive, because that is the one the sweep renamed last', async () => {
+    // Both entries existing is a state only hand editing produces; taking the plain name keeps the common case cheap and
+    // leaves the suffixed one for the next run rather than guessing which holds newer work.
+    const workspace = join(root, 'both-abc123')
+    mkdirSync(join(root, '_archive', 'both-abc123'), { recursive: true })
+    writeFileSync(join(root, '_archive', 'both-abc123', 'which.txt'), 'plain')
+    mkdirSync(join(root, '_archive', 'both-abc123-9f3e2d1c'), { recursive: true })
+    writeFileSync(join(root, '_archive', 'both-abc123-9f3e2d1c', 'which.txt'), 'suffixed')
+
+    await restoreArchived(workspace, '9f3e2d1c77aa0011')
+
+    expect(readFileSync(join(workspace, 'which.txt'), 'utf8')).toBe('plain')
   })
 })

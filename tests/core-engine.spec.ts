@@ -322,6 +322,9 @@ describe('resume and stop', () => {
     expect(after.assignments).toHaveLength(10)
     // The launch it already had, and no second one: the Ticket let the message go instead of taking it.
     expect(h.executor.start).toHaveBeenCalledTimes(1)
+    // Letting go has to hand the message back, not just drop it: without the handback the Ticket still counts as having
+    // reached the person, and the message stays undelivered with nobody left to deliver it.
+    expect(after.undelivered).toEqual([])
   })
   it('resumes an ended ticket an earlier version left with a person\'s message waiting, on the next pass', async () => {
     const h = harness()

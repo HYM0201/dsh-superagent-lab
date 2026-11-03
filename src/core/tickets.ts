@@ -261,15 +261,19 @@ export class Tickets extends EnginePart {
     const policy = this.policy()
     if (policy.paused) return
     if (!policy.revalidate(ticket.mandate)) { this.refuse(ticket); return }
+    // Only a human's message resumes an ended ticket; bot/CI triggers wait alongside inputs from before the ticket ended.
+    const first = ticket.undelivered.map(id => ticket.inputs.find(input => input.id === id)).find(input => input?.kind === 'trigger' && input.human)
+    if (first?.kind !== 'trigger') return
     // A Ticket that has been launched more times than any single piece of work needs is no longer one piece of work: a
     // person keeps talking, and each message resumes it again. Measured on this host, one Ticket reached twenty-two
     // Assignments, all of them a person's later messages, and each one grew that Ticket instead of starting the work
     // the message actually asked for. Past the limit the Ticket lets the messages go, and Eval decides them afresh —
     // which is what a new request wanted in the first place.
+    //
+    // The limit is spent only on a message that would actually resume the Ticket: checked above, because a bot trigger
+    // that waits while no person has spoken is waiting by design, and letting it go past the limit would decide a
+    // message the Ticket was told to keep.
     if (ticket.assignments.length >= MAX_ASSIGNMENTS) { this.refuse(ticket); return }
-    // Only a human's message resumes an ended ticket; bot/CI triggers wait alongside inputs from before the ticket ended.
-    const first = ticket.undelivered.map(id => ticket.inputs.find(input => input.id === id)).find(input => input?.kind === 'trigger' && input.human)
-    if (first?.kind !== 'trigger') return
     const at = this.now()
     delete ticket.ended; ticket.updatedAt = at
     const assignment = this.newAssignment(ticket)

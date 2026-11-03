@@ -44,12 +44,26 @@ export const ARCHIVE_DIRECTORY = '_archive'
  * launched into the missing directory would work beside its own files. Only the archive's own layout is consulted, so
  * a directory that was never archived is left alone, and a deployment that shares one directory — where every Ticket
  * records the root itself — has nothing under `_archive` named after it.
+ *
+ * The sweep renames a second directory of the same name to `<name>-<ticket id, 8>` rather than overwrite the first, so
+ * a Ticket archived twice is looked for under both names. A restore that only knew the first name would find nothing,
+ * leave the Ticket's earlier work in the archive, and start the resumed worker in an empty directory.
+ *
+ * Callers run this inside the preparation for the directory, not before it: the existence check and the move are two
+ * steps, and two launches of one directory — the ordinary case under a shared root — would both pass the check and the
+ * second `rename` would fail on the name the first just took. `Preparations.once` is what makes them one step, so this
+ * function never sees a second caller for a directory whose restore is still running.
  * @param workspace - the Ticket's directory, as its `execution.directory` records it.
+ * @param id - the Ticket's id, which the sweep appends when the plain name is taken; without it only the plain name is tried.
  */
-export async function restoreArchived(workspace: string): Promise<void> {
+export async function restoreArchived(workspace: string, id?: string): Promise<void> {
   if (!workspace) return
-  const archived = join(dirname(workspace), ARCHIVE_DIRECTORY, basename(workspace))
-  if (!await stat(archived).then(() => true, () => false)) return
+  const archive = join(dirname(workspace), ARCHIVE_DIRECTORY)
+  const name = basename(workspace)
+  const exists = async (candidate: string): Promise<string | undefined> =>
+    await stat(candidate).then(() => candidate, () => undefined)
+  const archived = await exists(join(archive, name)) ?? (id ? await exists(join(archive, `${name}-${id.slice(0, 8)}`)) : undefined)
+  if (!archived) return
   await mkdir(dirname(workspace), { recursive: true })
   await rename(archived, workspace)
 }
@@ -306,7 +320,7 @@ export class DshExecutor implements Executor {
    * files rather than in them. Only the archive's own layout is consulted, so a directory that was never archived is
    * untouched; a deployment that shares one directory has nothing under `_archive` named after it and is unaffected.
    */
-  private async restoreArchived(workspace: string): Promise<void> { await restoreArchived(workspace) }
+  private async restoreArchived(workspace: string, id: string): Promise<void> { await restoreArchived(workspace, id) }
   /**
    * Stores the model this Assignment's worker runs on, so the choice can be read back afterwards.
    *
@@ -551,8 +565,11 @@ export class DshExecutor implements Executor {
     // directory missing and both run the command, and the second one fails a Ticket that would have succeeded had it
     // waited. Under a shared root that is the common case rather than a rare one, because every Ticket names the same
     // directory. `prepareOnce` reports whether this call did the work or joined one already doing it.
-    await this.restoreArchived(workspace)
+    //
+    // The archive is consulted inside that step for the same reason: restoring it is a check and a move, and two launches
+    // that both passed the check would leave the second one failing on the name the first just took.
     await this.prepareOnce(workspace, async () => {
+      await this.restoreArchived(workspace, ticket.id)
       if (await stat(workspace).then(() => true, () => false)) return
       await this.prepareDirectory(ticket)
     })
