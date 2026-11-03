@@ -382,3 +382,22 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 §31 说「不要调大 `testTimeout`」，指的是**全局默认 5000**——那会让所有本该快的测试都变松。改某一条自己声明的预算不是同一类：它是按空闲机器定的，而它的工作量（6 次 `runtime.pump`）在全量并发时真的更大。
 
 改到 `60_000` 后全量过。**界线**：单条预算可以按它自己的工作量调整，全局默认不动；如果某条真需要 60 秒而它的工作量并不比别人大，那是性能问题，不是预算问题。
+
+## 37. `taskKind` 判成 `ops` 不是 bug，是提示词写明的定义
+
+2026-11-03 我把「在 H:\study 建 ok.txt」被判成 `ops` 当成缺陷，理由是"建文件应该算 code"。查 `prompts/admission.md:25` 才发现产品自己的定义明确相反：
+
+> `ops` for **creating, listing, counting, moving or cleaning files** and running a short command whose result is a fact rather than code.
+
+库里四条工单印证判定是对的：
+
+| title | taskKind |
+|---|---|
+| 在 H:\study 创建 ok.txt | ops |
+| 在工单目录创建 smoke.txt | ops |
+| 在双 agent 方案中择优，并评估 Y3/Y4/Y5 | code |
+| 重启后 grill 需求并继续推进当前清单 | code |
+
+**判据**：怀疑 `taskKind` 错了，先读 `prompts/admission.md` 第 25-28 行对四种 kind 的定义，再对齐工单实际产物。不要按"文件名/动词"直觉判断——同一段提示词第 28 行就写了「Judge task_kind from what the work produces, not from the words used」。
+
+**这次没有改代码**：改动会让"建文件"走 `kimi-k2.7-code`，那条路由是给改源码用的，用在一个写 7 字节文件的任务上反而更贵更慢。
