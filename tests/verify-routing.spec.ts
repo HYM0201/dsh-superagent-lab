@@ -5,15 +5,16 @@
  * walk, the workspace lookup, the option parse — and each of them decides whether a report says AGREES or is silently
  * empty, so they are asserted rather than trusted.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { options, readSessionLog, sessionFile, workerModel } from '../scripts/verify-routing.mjs'
+import { removeTree } from './fixtures/remove.ts'
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'verify-routing-')) })
-afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { removeTree(root) })
 
 /**
  * Write a Session log the way the deployment does: zstd frames, one frame holding a few JSON lines.

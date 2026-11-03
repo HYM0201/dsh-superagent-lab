@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Config, executable, machineOf, resolveDeployment, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
 import { isWindows } from '../src/infra/process.ts'
 import { gitEnv } from './fixtures/git.ts'
 import { asciiTemp, collect, launcherName, pathEntry, printer, program, systemPath } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 /** The file name a written launcher carries on this platform. */
 const launcher = launcherName
@@ -57,7 +58,7 @@ beforeEach(async () => {
   symlinkSync(join(dir, 'state'), join(dir, 'state-link'), isWindows ? 'junction' : undefined as unknown as undefined)
   await collect('git', ['init', '-q', join(dir, 'widgets')], gitEnv())
 })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { removeTree(dir) })
 
 // Setup spawns CLI subprocesses that can take several seconds when tests run in parallel.
 vi.setConfig({ testTimeout: 30_000 })

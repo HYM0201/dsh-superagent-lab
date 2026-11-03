@@ -1,13 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isWindows } from '../src/infra/process.ts'
 import { powershellMissing, powershellOnPath, prepareArgv } from '../src/infra/prepare.ts'
 import { asciiTemp, collect, pathEntry, program, systemPath } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'prepare-')) })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { removeTree(dir) })
 
 describe('prepareArgv', () => {
   it('runs the command under the platform\'s shell when the settings leave the choice open', () => {

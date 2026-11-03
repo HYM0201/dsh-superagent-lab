@@ -1,5 +1,5 @@
 /** Thread timeline pagination, neighbour lookup, and timestamp normalization. */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -10,6 +10,7 @@ import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { githubKind } from '../src/sources/github.ts'
 import { githubLink } from '../src/sources/github-channel.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let directory: string
 let store: Store
@@ -17,7 +18,7 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'dsh-superagent-timeline-'))
   store = new Store(join(directory, 'orchestrator.sqlite'))
 })
-afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
+afterEach(() => { store.close(); removeTree(directory) })
 const sources = new SourceRegistry(() => SettingsSchema.parse({}))
 sources.register(githubKind)
 const host = () => ({ store, sources, links: (channel: ChannelRef) => githubLink(channel.address, {}) })

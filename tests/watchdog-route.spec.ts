@@ -4,7 +4,7 @@
  * Two things matter here beyond the shape: that the route answers without touching a Ticket, and that the diagnoses it
  * serves are the ones a person must see rather than every healthy Ticket.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Ticket } from '../src/core/index.ts'
@@ -12,11 +12,12 @@ import { SettingsSchema } from '../src/policy.ts'
 import { asciiTemp } from './fixtures/program.ts'
 import { Store } from '../src/app/store.ts'
 import { diagnoseAll } from '../src/app/progress-watch.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let dir: string
 let store: Store
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'watchdog-')); store = new Store(join(dir, 'db.sqlite')) })
-afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { store.close(); removeTree(dir) })
 
 /** A time this many minutes before the clock the diagnoses use. */
 const NOW = Date.parse('2026-11-01T12:00:00Z')

@@ -5,16 +5,17 @@
  * taken got skipped on every run and the sweep still reported success, and `--root` pointed at a tree the database did
  * not describe produced nine skips and exit 0. Both are asserted here against a throwaway root.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { destination, parseArgs, run, within } from '../scripts/archive-tickets.mjs'
+import { removeTree } from './fixtures/remove.ts'
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'archive-tickets-')) })
-afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { removeTree(root) })
 
 /** A database holding the given Tickets, all ended `daysAgo` days before the cutoff `run` computes. */
 function seeded(tickets: { id: string; directory: string }[]): string {

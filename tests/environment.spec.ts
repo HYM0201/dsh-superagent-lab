@@ -12,6 +12,7 @@ import { isWindows, samePath, spawnArgv } from '../src/infra/process.ts'
 import { testDeployment, testGithub } from './fixtures/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
 import { asciiTemp, collect, launcherName, pathEntry, printer, program, run, systemPath } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 // Git and shell subprocesses can exceed the 5s default timeout when the test suite runs in parallel.
 vi.setConfig({ testTimeout: 30_000 })
@@ -28,7 +29,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(asciiTemp(), 'environment-'))
   mkdirSync(join(dir, 'real'))
 })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { removeTree(dir) })
 
 describe('worker shims', () => {
   it('forward to the real CLI and remove the shim directory from PATH, keeping the caller\'s other entries', async () => {
@@ -110,7 +111,7 @@ describe('worker shims', () => {
     if (isWindows) symlinkSync(bin, link, 'junction')
     else symlinkSync(join(bin, launcherName('gh')), link)
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow('link was not written by dsh-superagent')
-    rmSync(link, { recursive: true, force: true })
+    removeTree(link)
     writeFileSync(workerGitConfig(dir), '[user]\n\tname = someone\n')
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${workerGitConfig(dir)} was not written by dsh-superagent`)
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toBe('[user]\n\tname = someone\n')

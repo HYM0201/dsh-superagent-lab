@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { writeFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { Commands } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { admissionImageKeys, readAdmissionImage } from '../src/sources/feishu-image.ts'
 import type { FeishuRef } from '../src/sources/feishu-read.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let directory: string
 let agent: Agent
@@ -35,7 +36,7 @@ beforeEach(() => {
     return { saved_path }
   })
 })
-afterEach(() => { vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); removeTree(directory) })
 it('retains the source-message pairing, commits an image reference and removes temporary files', async () => {
   expect(admissionImageKeys('![Image](img_source) {"image_key":"img_second"} img_source')).toEqual(['img_source', 'img_second'])
   expect(await readAdmissionImage(agent, commands, source, text, 'img_source', directory, signal())).toEqual({ source_message_id: 'om_source', image_key: 'img_source', image: ref })

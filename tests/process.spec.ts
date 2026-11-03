@@ -1,13 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isBatchFile, isWindows, joinPath, mergeEnv, pathOf, quoteForCmd, resolveProgram, samePath, splitPath, spawnArgv }
   from '../src/infra/process.ts'
 import { asciiTemp, collect, pathEntry, program, systemPath } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'process-')) })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { removeTree(dir) })
 
 describe('resolveProgram', () => {
   it('finds a bare name on PATH', () => {

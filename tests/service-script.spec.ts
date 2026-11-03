@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { removeTree } from './fixtures/remove.ts'
 
 /**
  * `scripts/dsh-superagent` is a Python service script that drives its lifecycle through `tmux` and POSIX signals:
@@ -55,7 +56,7 @@ afterEach(() => {
   server?.close(); server = undefined
   for (const child of sleepers) child.kill()
   sleepers = []
-  rmSync(root, { recursive: true, force: true })
+  removeTree(root)
 })
 function run(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise(resolve => execFile('python3', [join(root, 'scripts', 'dsh-superagent'), ...args],

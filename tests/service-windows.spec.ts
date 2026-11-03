@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { removeTree } from './fixtures/remove.ts'
 
 const exec = promisify(execFile)
 /** The script under test, beside this spec's directory. */
@@ -24,7 +25,7 @@ beforeEach(() => {
   state = mkdtempSync(join(process.env['TEMP'] ?? 'C:\\Windows\\Temp', 'service-windows-'))
   marker = join(state, 'manually-stopped')
 })
-afterEach(() => { rmSync(state, { recursive: true, force: true }) })
+afterEach(() => { removeTree(state) })
 
 /**
  * Runs the status script the way the operator does, with the state directory and URL this test controls.

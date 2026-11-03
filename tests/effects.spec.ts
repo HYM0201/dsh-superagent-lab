@@ -1,5 +1,5 @@
 /** The durable effect queue: coalescing, per-kind limits, retries with backoff, health and shutdown. */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { Effects, Later } from '../src/app/effects.ts'
 import { Store } from '../src/app/store.ts'
 import { HealthBoard } from '../src/infra/health.ts'
 import { deferred } from './fixtures/async.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let directory: string
 let store: Store
@@ -23,7 +24,7 @@ beforeEach(() => {
   effects = new Effects(store, board, () => clock)
   effects.start()
 })
-afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
+afterEach(() => { store.close(); removeTree(directory) })
 const relay = (text: string) => ({ text })
 
 it('runs an effect queued inside a transaction once it commits, and none from a transaction that rolled back', async () => {

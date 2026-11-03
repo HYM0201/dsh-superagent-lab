@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLog, fileLog } from '../src/infra/log-file.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'log-file-')) })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks() })
+afterEach(() => { removeTree(dir); vi.restoreAllMocks() })
 
 const lines = (path: string): string[] => readFileSync(path, 'utf8').split('\n').filter(Boolean)
 
