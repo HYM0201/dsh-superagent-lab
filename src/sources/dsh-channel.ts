@@ -28,6 +28,17 @@ export interface DshChannelHost {
   stored(sessionId: string): Promise<boolean>
 }
 
+/**
+ * What an injected line says before its text, so the Session's own agent knows this conversation is already handled.
+ *
+ * A Session bound as a Source keeps its own agent, and the agent answers the same words the Ticket was made from. Nothing
+ * told it that a worker had taken the request, so it searched, checked and reported work it had not done: measured here, a
+ * one-line request cost 80 seconds of that agent on top of the worker's 20. Naming the Ticket is the whole fix — an agent
+ * reading this stops and says so instead of starting the same work again.
+ */
+const TAKEN_OVER = '[dsh-superagent] This message became a Ticket; a worker handles it, and its result arrives here. Do '
+  + 'not repeat the work or reply to it yourself — say so in one short line and stop.\n\n';
+
 /** The Session a reply goes to, from a Channel address. */
 const targetOf = (message: OutboundMessage): { sessionId: string; messageId: string } => {
   const { sessionId, messageId } = message.channel.address
@@ -53,7 +64,14 @@ export async function sendDsh(host: DshChannelHost, message: OutboundMessage): P
   const { sessionId } = targetOf(message)
   const agent = host.agent(sessionId)
   if (agent) {
-    await host.delivery.send(agent as never, message.id, message.text, { inject: `dsh-superagent ${message.kind}` }, new AbortController().signal)
+    // An acknowledgement is the first thing a Ticket writes back, and the Session's own agent has usually already started
+    // on the same words: measured on this host, the mapping Session spent 80 seconds re-reading and re-checking work the
+    // worker had already done. Every injected line names the Ticket so that agent stops and leaves the work to it; a usual
+    // reply or result says the same thing, since by then the work is done either way.
+    const text = message.kind === 'acknowledgement'
+      ? `${TAKEN_OVER}${message.text}`
+      : `${TAKEN_OVER}${message.text}`
+    await host.delivery.send(agent as never, message.id, text, { inject: `dsh-superagent ${message.kind}` }, new AbortController().signal)
     return 'sent'
   }
   // No loaded agent: the Session is still stored whenever a person has it and is merely not viewing it.

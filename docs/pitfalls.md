@@ -287,3 +287,29 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 重启后端口不是固定的：本次实测 `10559 → 21023 → 4798 → 13264`。每轮重启都要从运行时上下文里重新读 Web GUI URL，不能沿用上一轮的。
 
 **判断方式**：`Invoke-RestMethod` 报 `无法连接到远程服务器`，先看上下文里的 URL 是不是变了。
+
+## 28. 绑定会话的 agent 和 worker 会做同一件事，因为没人告诉它自己被接管了
+
+`dsh` Source 绑定一个会话后，那个会话**自己的 agent 仍然存在**（source 字段说明原文就写着「绑定不会关闭该会话原有的智能体行为」）。工单接受时往该会话注入的确认，只写了「收到，我来做 X」——agent 读到这句话，并不知道已经有 worker 在做。
+
+实测（2026-11-03 15:09）：一句「建 smoke.txt」，工单 20.6 秒干完（worker 写文件、回读、报 ready），但界面显示 **1 分 42 秒**。拆开看：会话 agent 从 15:09:46 开始，依次调 `working_directory`、`glob '*工单*/**'`、`Get-ChildItem`、`Get-Content` 两次 —— **全是读操作，一次都没写**。它是在自己搜一遍，搜到 worker 已经写好的文件，然后把它汇报给人。它没做错事，只是不知道活已经有人干了。
+
+这是「双份时间 + 双份 token」的真身：不是两个 agent 抢着写，是一个在做、一个在重复确认。
+
+**修法**：`src/sources/dsh-channel.ts` 的 `TAKEN_OVER` 标记，在注入文本前写明「这条消息已变成工单，有 worker 在处理，结果会回到这里，请不要重复工作」。注入不占 prompt 预算，且是那个 agent 真正读到的一段话。
+
+**判断方式**：界面耗时远大于工单数据库里的 created→report 间隔，就去会话日志里查 tool/call —— 全是读操作说明它在重复确认。
+
+## 29. orchestrator 的 prompt 预算只剩 1,000 字符，加一段话就红
+
+`tests/model-surface.spec.ts` 的「keeps the orchestrator within its character budget」把 prompt + tools 限制在 59,000。现状 58,893（余 107 字符）。
+
+我给 `prompts/dispatch.md` 加了说明「绑定会话的 agent 也在读同一句话」，三次分别是 +278、+177、+116 字符，**每次都超**。最后撤回：这条信息走注入文本，不走 prompt。
+
+**判断方式**：改 `prompts/*.md` 前先算余量。加一句话就红，说明该走另一条通道。
+
+## 30. 两条 spec 会因整机负载偶发超时，与改动无关
+
+`tests/runtime.spec.ts` 的「runs a launch that fails for a passing reason again on the launch backoff three times」（要真跑三次退避，单跑 17.5 秒）与 `tests/runtime-concurrency.spec.ts` 的「runs prepare commands in the background」在 `pnpm check` 并发跑十几个文件时会撞 5,000ms 上限；单跑全绿。
+
+**判断方式**：全量只红一条、单跑该文件全绿 → 判定负载，不追；连续两次全量都红才当回归。
