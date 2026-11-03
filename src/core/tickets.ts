@@ -260,7 +260,7 @@ export class Tickets extends EnginePart {
     if (!ticket || liveTicket(ticket) || ticket.ended?.by === 'human' || !ticket.undelivered.length) return
     const policy = this.policy()
     if (policy.paused) return
-    if (!policy.revalidate(ticket.mandate)) { this.refuse(ticket); return }
+    if (!policy.revalidate(ticket.mandate)) { this.refuse(ticket, 'mandate'); return }
     // Only a human's message resumes an ended ticket; bot/CI triggers wait alongside inputs from before the ticket ended.
     const first = ticket.undelivered.map(id => ticket.inputs.find(input => input.id === id)).find(input => input?.kind === 'trigger' && input.human)
     if (first?.kind !== 'trigger') return
@@ -273,7 +273,7 @@ export class Tickets extends EnginePart {
     // The limit is spent only on a message that would actually resume the Ticket: checked above, because a bot trigger
     // that waits while no person has spoken is waiting by design, and letting it go past the limit would decide a
     // message the Ticket was told to keep.
-    if (ticket.assignments.length >= MAX_ASSIGNMENTS) { this.refuse(ticket); return }
+    if (ticket.assignments.length >= MAX_ASSIGNMENTS) { this.refuse(ticket, 'assignments'); return }
     const at = this.now()
     delete ticket.ended; ticket.updatedAt = at
     const assignment = this.newAssignment(ticket)
@@ -323,12 +323,17 @@ export class Tickets extends EnginePart {
       if (!this.owners(trigger).length && !disposition?.acked?.length && !decided) this.queueForEval(trigger)
     }
   }
-  /** An ended ticket that cannot resume takes none of the messages that waited for it (see `letGo`). */
-  private refuse(ticket: Ticket): void {
+  /**
+   * An ended ticket that cannot resume takes none of the messages that waited for it (see `letGo`), and says so: the event
+   * is the only trace that those messages left, and a person reading the log cannot otherwise tell a message the ticket
+   * dropped from one that went to Eval and started new work.
+   */
+  private refuse(ticket: Ticket, reason: 'mandate' | 'assignments'): void {
     const waiting = this.triggersOf(ticket, ticket.undelivered), left = this.untaken(ticket, ticket.undelivered)
     ticket.undelivered = []
     this.repo.tickets.save(ticket)
     this.letGo(ticket.id, waiting, left)
+    this.emit('ticket.refused', { ticketId: ticket.id, reason, waiting: waiting.length, handedBack: left.length })
   }
   /** Replace a ticket's running Assignment with a new one that receives `note` first, and queue it for launch. */
   restart(ticket: Ticket, running: Assignment, reason: string, note: string): void {

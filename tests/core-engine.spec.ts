@@ -312,7 +312,8 @@ describe('resume and stop', () => {
   it('stops resuming a ticket that has taken as many assignments as one piece of work needs', async () => {
     // A conversation grows one Ticket forever: measured on this host, twenty-two Assignments on a single Ticket, every
     // one of them a person's later message. Past the limit the message has to start the work it actually asks for.
-    const h = harness()
+    const events: { type: string; data: Record<string, unknown> }[] = []
+    const h = harness({}, { emit: event => events.push(event) })
     const ticketId = await ended(h, 'executor')
     const stored = h.repo.tickets.get(ticketId)!
     const template = stored.assignments[0]!
@@ -325,6 +326,10 @@ describe('resume and stop', () => {
     // Letting go has to hand the message back, not just drop it: without the handback the Ticket still counts as having
     // reached the person, and the message stays undelivered with nobody left to deliver it.
     expect(after.undelivered).toEqual([])
+    // And it has to say so. Nothing else records that the message left this Ticket, so without this event a person
+    // reading the log cannot tell a dropped request from one that went to Eval and started new work.
+    expect(events.filter(event => event.type === 'ticket.refused').map(event => event.data))
+      .toEqual([{ ticketId, reason: 'assignments', waiting: 1, handedBack: 1 }])
   })
   it('resumes an ended ticket an earlier version left with a person\'s message waiting, on the next pass', async () => {
     const h = harness()

@@ -56,6 +56,16 @@ export function eventNotice(event: DomainEvent, ticket: (id: string) => Ticket |
     const id = event.data.triggerId
     return receiptNotice({ trigger_requeued: id, read: `trigger/${id}`, at }, `Trigger ${id} queued for a fresh assessment`)
   }
+  if (event.type === 'ticket.refused') {
+    const { ticketId, reason, waiting, handedBack } = event.data
+    // A message leaving a Ticket is invisible otherwise: the Ticket stays ended either way, and the only other trace is a
+    // message that appears later under a Ticket nobody asked for. Say which it was, and how many went back to be judged.
+    const why = reason === 'assignments'
+      ? `it has taken as many Assignments as one piece of work needs`
+      : 'the Policy no longer holds its Mandate'
+    return receiptNotice({ ticket_refused: { ticket_id: ticketId, reason, messages: waiting, handed_back: handedBack }, at },
+      `Ticket ${ticketId} ended: ${why}. ${handedBack} of ${waiting} waiting message(s) went back to Eval`)
+  }
   if (event.type === 'thread.unsubscribed' && event.data.by === 'person') return subscriptionNotice(event.data.threadKey, at)
   if (event.type === 'thread.unsubscribed') {
     const { ticketId, threadKey: thread, reason } = event.data

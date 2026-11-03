@@ -91,6 +91,14 @@ export interface DomainEvents {
   'decision.recorded': { decisionId: string; kind: DecisionKind; threadKey: string }
   'ticket.created': { ticketId: string; decisionId: string; strength: Strength }
   'ticket.resumed': { ticketId: string; triggerId: string }
+  /**
+   * A ticket that ended, or could not resume, let go of messages that waited for it.
+   *
+   * It is the only record that those messages left the ticket: without it a person watching the log cannot tell a message
+   * that was dropped from one that went to Eval and started a new ticket, which is the difference between losing a request
+   * and answering it elsewhere.
+   */
+  'ticket.refused': { ticketId: string; reason: 'mandate' | 'assignments'; waiting: number; handedBack: number }
   'ticket.ended': { ticketId: string; by: TicketEndBy; outcome: TicketOutcome; reason?: string }
   'assignment.started': { ticketId: string; assignmentId: string }
   'assignment.ended': { ticketId: string; assignmentId: string; reason: string }

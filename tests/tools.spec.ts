@@ -417,6 +417,26 @@ it('relays a worker\'s report with its ticket card and the start of its summary,
   expect(notices().at(-1)).toMatchObject({ ticket_ended: { ticket_id: ticket.id, state: 'completed' } })
 })
 
+it('tells the main Session when a Ticket lets waiting messages go, which is the only trace they left', async () => {
+  // Without this notice the messages simply stop being anywhere: the Ticket was already ended before, so its end says
+  // nothing, and the next thing a person sees is a message answered under a Ticket nobody asked about.
+  const notices = () => h.agents.get(h.runtime.masterId)!.inject.mock.calls
+    .map(([message]) => JSON.parse(message.content.map(block => block.type === 'text' ? block.text : '').join('')) as Record<string, unknown>)
+  const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
+  const stored = h.runtime.store.tickets.get(ticket.id)!
+  const template = stored.assignments[0]!
+  // As a Ticket that a person kept talking to looks: as many Assignments as one piece of work needs.
+  h.runtime.store.tickets.save({ ...stored, assignments: Array.from({ length: 10 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
+  await h.runTool(sessionId, 'orchestrator_report', { state: 'dropped', summary: '放这里' })
+  await h.runtime.idle()
+  const before = notices().length
+  h.runtime.receive(feishu('2', '还要再改一下', { root_id: 'om_1', mentions: [], sender_id: 'ou_guest' }))
+  await h.runtime.idle()
+  const refused = notices().slice(before).filter(notice => 'ticket_refused' in notice)
+  expect(refused).toHaveLength(1)
+  expect(refused[0]).toMatchObject({ ticket_refused: { ticket_id: ticket.id, reason: 'assignments', messages: 1, handed_back: 1 } })
+})
+
 it('tells the main Session of the settings, prompts, requeues and unsubscriptions others made, never of its own', async () => {
   const save = (args: Record<string, unknown>) => h.runTool(h.runtime.masterId, 'orchestrator_settings_save', args)
   const evaluation = h.runtime.store.settings().eval

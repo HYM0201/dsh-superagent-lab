@@ -9,7 +9,7 @@
  * exists; "it wrote down the model this kind asked for" is the one that catches a launch handing every kind the same
  * model, which is exactly the state this host shipped in.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { feishu, startRuntime } from './fixtures/host.ts'
 
 describe('the model an Assignment runs on', () => {
