@@ -1,3 +1,4 @@
+import { removeTree } from './fixtures/remove.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, key, type Assessor, type Executor, type Thread, type Ticket, type Trigger } from '../src/core/index.ts'
 import { backfillChat, consumerRetry, feishuKind, feishuTriggerId, feishuRef, feishuTime, feishuTrigger, historyEvent }
@@ -1027,14 +1028,6 @@ it('reports GitHub as failing only after the configured number of consecutive fa
   expect(githubKind.schema.parse({})).toEqual({ repository: '', cli: '', pollSeconds: 60, failuresBeforeError: 3, observeIssues: false,
     observePulls: false, observeComments: false, observeCi: false })
 })
-/** Removes a scratch directory, retrying briefly while a just-killed process still holds a handle to it. */
-function removeDirectory(path: string): void {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try { rmSync(path, { recursive: true, force: true }); return } catch { /* A handle is still open; try again. */ }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
-  }
-  rmSync(path, { recursive: true, force: true })
-}
 
 describe('feishu event consumer', () => {
   let dir: string
@@ -1052,7 +1045,7 @@ describe('feishu event consumer', () => {
     vi.useRealTimers()
     // A killed process tree releases its handles a moment after the signal on Windows, so the directory is removed with
     // a short retry rather than failing the whole suite on a transient EPERM.
-    removeDirectory(dir)
+    removeTree(dir)
   })
   /**
    * A bot CLI whose `event consume` behaves as `mode` says: `never` gets ready, `warn` warns once ready, `ready` stays up,

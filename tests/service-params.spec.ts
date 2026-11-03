@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { asciiTemp } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 
 const exec = promisify(execFile)
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts', 'windows')
@@ -23,11 +24,8 @@ let dir: string
 // A .cmd cannot carry a non-ASCII path, and TEMP on this host holds one, so the scratch directory is ASCII.
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'service-params-')) })
 afterEach(() => {
-  // A just-terminated PowerShell process releases its handle a moment later on Windows.
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try { rmSync(dir, { recursive: true, force: true }); return } catch { /* A handle is still open; try again. */ }
-  }
-  rmSync(dir, { recursive: true, force: true })
+    // A just-terminated PowerShell process releases its handle a moment later on Windows.
+    removeTree(dir)
 })
 
 /**

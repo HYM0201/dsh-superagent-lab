@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { removeTree } from './fixtures/remove.ts'
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,10 +15,9 @@ import { isWindows } from '../src/infra/process.ts'
 
 let directory: string
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'orchestrator-store-')) })
-// `maxRetries` is what makes this reliable on Windows: a handle another process (an indexer, a scanner) still holds
-// for a moment turns a removal into EPERM, and retrying is the documented way to wait it out rather than fail a test
-// on cleanup instead of on what it asserts.
-afterEach(() => { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }) })
+
+afterEach(() => { removeTree(directory) })
+
 
 it('refuses databases newer than this build and rolls back failed atomic work', () => {
   const path = join(directory, 'orchestrator.sqlite')

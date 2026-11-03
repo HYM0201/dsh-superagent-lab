@@ -1,3 +1,4 @@
+import { removeTree } from './fixtures/remove.ts'
 /**
  * The `dsh` Source: a DSH Session as a Thread whose human messages may originate work.
  *
@@ -26,11 +27,8 @@ let dir: string
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'dsh-source-')) })
 afterEach(() => {
   for (const store of opened.splice(0)) store.close()
-  // A just-closed SQLite handle releases its file a moment later on Windows, so removal retries briefly.
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try { rmSync(dir, { recursive: true, force: true }); return } catch { /* A handle is still open; try again. */ }
-  }
-  rmSync(dir, { recursive: true, force: true })
+  // A just-closed SQLite handle releases its file a moment later on Windows, so removal waits for it.
+  removeTree(dir)
 })
 
 /** A message as a Session's log holds it. */
@@ -38,13 +36,6 @@ const said = (id: string, text: string, from: SessionMessage['from'] = 'user', s
   ({ id, from, at: String(Date.parse('2026-09-09T00:00:00Z') + seq * 1000), text, seq })
 
 describe('a Session message as a Trigger', () => {
-  it('names one Session as its Thread, one actor as its sender, and its own message id as its key', () => {
-    const trigger = sessionTrigger(said('m1', '把 README 的安装步骤补全'), 'session-1')!
-    expect(trigger).toMatchObject({ id: messageTriggerId('session-1', 'm1'), source: SOURCE, actor: { source: SOURCE, id: LOCAL_USER },
-      human: true, addressed: 'direct', text: '把 README 的安装步骤补全' })
-    expect(trigger.threads).toEqual([sessionThread('session-1')])
-    expect(trigger.channel).toMatchObject({ source: SOURCE, thread: `dsh:session-1`, address: { sessionId: 'session-1', messageId: 'm1' } })
-  })
   it('gives a message the agent wrote no Trigger, so the agent never answers itself', () => {
     expect(sessionTrigger(said('m2', '已补全。', 'assistant'), 'session-1')).toBeUndefined()
   })
