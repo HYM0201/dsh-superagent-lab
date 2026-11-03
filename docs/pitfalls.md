@@ -313,3 +313,33 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 `tests/runtime.spec.ts` 的「runs a launch that fails for a passing reason again on the launch backoff three times」（要真跑三次退避，单跑 17.5 秒）与 `tests/runtime-concurrency.spec.ts` 的「runs prepare commands in the background」在 `pnpm check` 并发跑十几个文件时会撞 5,000ms 上限；单跑全绿。
 
 **判断方式**：全量只红一条、单跑该文件全绿 → 判定负载，不追；连续两次全量都红才当回归。
+
+## 31. 全量测试的失败不是随机的，是本机内存余量决定的
+
+`pnpm check` 连续两次都在**不同**的文件上失败，报的全是 `Test timed out in 5000ms`，而每一个单跑都绿。把它当"负载抖动"放过去，就会漏掉真正原因。
+
+实测：本机 15.78 GB 内存，**可用只剩 0.37 GB**，509 个进程占 8.67 GB，Memory Compression 占 1.8 GB。
+
+`vitest run` 的默认 `maxWorkers` 等于 CPU 核数，每个 worker 都要加载完整 Runtime。内存不够时，测试在**自己的 setup 里**超时，而不是断言失败 —— 所以失败点看起来毫无关联。
+
+**修法**：`vitest.config.ts` 加 `maxWorkers: 4`（提交 `28402e0`）。全量随即稳定：`1382 passed | 15 skipped`，82 秒。
+
+**不要顺手把 `testTimeout` 从 5000 调大。** 那是把"真慢的测试"也掩盖过去。降并发只减少资源争用，不改变任何测试的语义——本来 5 秒够的仍然够，本来不够的仍然不够，那才是真问题。
+
+**判断方式**：全量失败在不同文件间跳、报 timeout、单跑全绿 → 先看可用内存，别先怀疑代码。
+
+## 32. 那条 launch backoff 测试自带 30 秒预算，仍可能不够
+
+`tests/runtime.spec.ts:1619` 结尾写着 `, 30_000)` —— 仓库早知道自己是最重的一条，已给它 5 秒以外的预算。但在 4 个 worker 并行、内存见底时，**连 30 秒都不够**。
+
+它要真跑 6 次 `runtime.pump()`（2 种错误 × 3 次退避），每次都是完整 Runtime。
+
+**判断方式**：改了 `maxWorkers` 后如果只剩它一条红，不要再调参数，先确认本机内存；它 `--maxWorkers=1` 单跑 92 条全绿。
+
+## 33. `lib` 的构建时间晚于提交时间，才说明改动真的进了运行实例
+
+2026-11-03 的教训：`49b3eba` 在 17:39 提交，而 `lib` 还是 15:00 的旧构建；用户 18:34 重启后加载的仍是**没有该改动的版本**，等于白重启一次。
+
+**判断方式**：重启前先比 `git log -1` 的提交时间与 `lib/index.js` 的 mtime。前者新于后者 → 先 `pnpm build` 再让用户重启。
+
+**附带教训**：验证构建产物里有没有某段代码，用 `Get-ChildItem lib -Recurse` 全量搜，不要只 grep `lib/index.js` —— 我因此误判过一次（标记其实在 `lib/dsh-watch.js` 第 16 行）。
