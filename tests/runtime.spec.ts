@@ -1826,3 +1826,20 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
 })
+
+  it('refuses a save that would empty a model route it did not change', async () => {
+    // The panel does not render the route, so a stale draft could drop it silently. Measured on this host: revision 41
+    // saved a directory change and left all four kinds empty, which put every Ticket on the main model until someone
+    // noticed. The guard makes that save fail instead.
+    const executor = () => runtime.store.settings().executor
+    const route = { code: [{ provider: 'p', model: 'm' }], writer: [], research: [], ops: [] }
+    const save = (value: Record<string, unknown>, origin: SettingsOrigin) => runtime.settings.save('executor',
+      { ...executor(), ...value }, runtime.store.blockRevision('executor'), origin)
+    expect(await save({ route }, 'panel')).toMatchObject({ saved: true })
+    // Clearing it back to nothing is the shape that must not pass, whatever the origin.
+    await expect(save({ route: { code: [], writer: [], research: [], ops: [] } }, 'panel'))
+      .rejects.toThrow('cannot empty a model route')
+    // Setting a kind from empty to filled is allowed: the guard only covers a non-empty route going empty.
+    await expect(save({ route: { code: [{ provider: 'p', model: 'm' }], writer: [{ provider: 'p', model: 'm' }], research: [], ops: [] } }, 'panel'))
+      .resolves.toMatchObject({ saved: true })
+  })
