@@ -3,7 +3,7 @@ import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.ts'
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
-  Trigger, TriggerDisposition } from './model.ts'
+  TicketRefusal, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
@@ -20,11 +20,31 @@ const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: str
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
 /**
- * How many Assignments one Ticket may accumulate before a person's later message starts new work instead of resuming
- * it. Chosen for a single piece of work that takes several rounds of review; a Ticket past it is a conversation, and a
+ * How many times a person's later message may resume one Ticket before the next message starts new work instead.
+ * Chosen for a single piece of work that takes several rounds of review; a Ticket past it is a conversation, and a
  * conversation belongs to Eval, where a new request becomes a new Ticket.
+ *
+ * Counted as handovers, not as Assignments: a host that restarts, or a person pressing retry, launches the same piece
+ * of work again and does not make it a different piece of work. Measured on this host, one Ticket had seventeen
+ * Assignments of which only seven were a person's messages.
  */
-const MAX_ASSIGNMENTS = 10
+const MAX_HANDOVERS = 10
+
+/**
+ * How many times the host may put one Ticket's work back on its feet — a restart after a crash, or a person pressing
+ * retry — before the Ticket stops being retried and lets its messages go. This exists so that "a crash does not spend
+ * the handover budget" cannot become "a Ticket that crashes forever is retried forever".
+ */
+const MAX_RECOVERIES = 30
+
+/** How many of a Ticket's Assignments a person's later message asked for: each of them is one handover. */
+const handovers = (ticket: Ticket): number => ticket.inputs.filter(input => input.kind === 'resumed').length
+
+/**
+ * How many of a Ticket's Assignments the host or a person's retry started rather than a handover: everything except the
+ * Assignment the accept created and the ones a handover created.
+ */
+const recoveries = (ticket: Ticket): number => Math.max(0, ticket.assignments.length - handovers(ticket) - 1)
 
 /**
  * Manages each ticket's lifecycle: creates the ticket for an accept decision with its Mandate, Subscriptions, and first
@@ -264,16 +284,17 @@ export class Tickets extends EnginePart {
     // Only a human's message resumes an ended ticket; bot/CI triggers wait alongside inputs from before the ticket ended.
     const first = ticket.undelivered.map(id => ticket.inputs.find(input => input.id === id)).find(input => input?.kind === 'trigger' && input.human)
     if (first?.kind !== 'trigger') return
-    // A Ticket that has been launched more times than any single piece of work needs is no longer one piece of work: a
-    // person keeps talking, and each message resumes it again. Measured on this host, one Ticket reached twenty-two
-    // Assignments, all of them a person's later messages, and each one grew that Ticket instead of starting the work
-    // the message actually asked for. Past the limit the Ticket lets the messages go, and Eval decides them afresh —
+    // A Ticket that a person has resumed more times than any single piece of work needs is no longer one piece of work:
+    // each message grows it again instead of starting the work the message actually asked for. Measured on this host, one
+    // Ticket was resumed twenty-two times. Past the limit the Ticket lets the messages go, and Eval decides them afresh —
     // which is what a new request wanted in the first place.
     //
     // The limit is spent only on a message that would actually resume the Ticket: checked above, because a bot trigger
     // that waits while no person has spoken is waiting by design, and letting it go past the limit would decide a
     // message the Ticket was told to keep.
-    if (ticket.assignments.length >= MAX_ASSIGNMENTS) { this.refuse(ticket, 'assignments'); return }
+    if (handovers(ticket) >= MAX_HANDOVERS) { this.refuse(ticket, 'handovers'); return }
+    // A crash or a retry is not new work, so it does not spend the handover budget — but it does not buy infinity either.
+    if (recoveries(ticket) >= MAX_RECOVERIES) { this.refuse(ticket, 'recoveries'); return }
     const at = this.now()
     delete ticket.ended; ticket.updatedAt = at
     const assignment = this.newAssignment(ticket)
@@ -328,7 +349,7 @@ export class Tickets extends EnginePart {
    * is the only trace that those messages left, and a person reading the log cannot otherwise tell a message the ticket
    * dropped from one that went to Eval and started new work.
    */
-  private refuse(ticket: Ticket, reason: 'mandate' | 'assignments'): void {
+  private refuse(ticket: Ticket, reason: TicketRefusal): void {
     const waiting = this.triggersOf(ticket, ticket.undelivered), left = this.untaken(ticket, ticket.undelivered)
     ticket.undelivered = []
     this.repo.tickets.save(ticket)

@@ -900,10 +900,10 @@ describe('the Executor\'s parts', () => {
     expect(slots.used()).toBe(4)
   })
   it('words an assignment, and the limits an inferred mandate sets, from the ticket alone', () => {
-    const settings = SettingsSchema.parse({ policy: { rules: [{ id: 'copy', name: 'Copy fixes', enabled: true,
-      instruction: 'Fix typos only.' }] } })
+    const settings = SettingsSchema.parse({ policy: { rules: [{ id: 'task', name: 'General task', enabled: true,
+      instruction: 'Explicit requests to perform concrete work.' }] } })
     const ticket = { id: 'ticket-0123456789abcdef', origin: { triggerId: 'tr1', triggerIds: [] },
-      mandate: { strength: 'inferred', policyVersion: 'v1', basis: { rules: ['copy'] }, actor: { source: 'github', id: 'alice' },
+      mandate: { strength: 'inferred', policyVersion: 'v1', basis: { rules: ['task'] }, actor: { source: 'github', id: 'alice' },
         scope: '' } } as unknown as Ticket
     const execution = ticketExecution(ticket, { kind: 'accept', title: 'Fix', scope: 'the typo', reason: 'r', name: 'fix-typo' } as never,
       settings, '/state')
@@ -917,7 +917,7 @@ describe('the Executor\'s parts', () => {
       .toBe('Routing note (not the source request): the login page')
     // The worker's system prompt holds the limits an inferred Mandate sets, so the assignment does not repeat them.
     expect(execution.assignment).not.toContain(mandateInstructions(ticket.mandate))
-    expect(execution.assignment).toContain('- Copy fixes (copy): Fix typos only.')
+    expect(execution.assignment).toContain('- General task (task): Explicit requests to perform concrete work.')
     expect(mandateInstructions({ strength: 'explicit' })).toBe('')
     // The setting has to reach the Ticket through `ticketExecution`, not only through the helper it calls: a test of the
     // helper alone stays green when this function is changed back to naming a directory per Ticket, which review found.
@@ -947,9 +947,9 @@ describe('the Executor\'s parts', () => {
     // A Policy change says what it means for the ticket, without version hashes.
     const changed = inputMessage({ id: 'i3', kind: 'policy-changed', at: '', from: 'v1', to: 'v2', effect: { requesterAllowed: false,
       requester: { source: 'github', id: 'ci-bot' },
-      rules: [{ id: 'copy', name: 'Copy fixes', change: 'changed', instruction: 'Fix typos only.' }, { id: 'visual', name: 'Visual', change: 'disabled' }] } })!
-    expect(changed).toContain('Rule Copy fixes (copy), which this ticket was accepted under, changed. Keep the remaining work within it as it reads now: Fix typos only.')
-    expect(changed).toContain('Rule Visual (visual), which this ticket was accepted under, no longer applies')
+      rules: [{ id: 'task', name: 'General task', change: 'changed', instruction: 'Explicit requests to perform concrete work.' }, { id: 'maintenance', name: 'Maintenance', change: 'disabled' }] } })!
+    expect(changed).toContain('Rule General task (task), which this ticket was accepted under, changed. Keep the remaining work within it as it reads now: Explicit requests to perform concrete work.')
+    expect(changed).toContain('Rule Maintenance (maintenance), which this ticket was accepted under, no longer applies')
     // The sender is named, a bot as a person.
     expect(changed).toContain('The sender this ticket is for, ci-bot on github, may no longer start work here')
     expect(changed).not.toContain('person')

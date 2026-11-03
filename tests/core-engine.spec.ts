@@ -309,18 +309,20 @@ describe('resume and stop', () => {
     // The message still reaches Eval as a follow-up, but no reopen Decision is needed or possible.
     expect(h.repo.decisions.byThread('chat:t1').filter(decision => decision.kind !== 'ignore')).toHaveLength(decisions)
   })
-  it('stops resuming a ticket that has taken as many assignments as one piece of work needs', async () => {
-    // A conversation grows one Ticket forever: measured on this host, twenty-two Assignments on a single Ticket, every
-    // one of them a person's later message. Past the limit the message has to start the work it actually asks for.
+  it('stops resuming a ticket a person has resumed as many times as one piece of work needs', async () => {
+    // A conversation grows one Ticket forever: measured on this host, twenty-two handovers on a single Ticket. Past the
+    // limit the message has to start the work it actually asks for.
     const events: { type: string; data: Record<string, unknown> }[] = []
     const h = harness({}, { emit: event => events.push(event) })
     const ticketId = await ended(h, 'executor')
     const stored = h.repo.tickets.get(ticketId)!
     const template = stored.assignments[0]!
-    h.repo.tickets.save({ ...stored, assignments: Array.from({ length: 10 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
+    h.repo.tickets.save({ ...stored,
+      assignments: Array.from({ length: 11 }, (_, index) => ({ ...template, id: `spent-${index}` })),
+      inputs: [...stored.inputs, ...Array.from({ length: 10 }, (_, index) => ({ id: `handover-${index}`, kind: 'resumed' as const, triggerId: `t${index}`, at: stored.updatedAt }))] })
     h.engine.receive(trigger('2', { actor: guest }))
     const after = h.repo.tickets.get(ticketId)!
-    expect(after.assignments).toHaveLength(10)
+    expect(after.assignments).toHaveLength(11)
     // The launch it already had, and no second one: the Ticket let the message go instead of taking it.
     expect(h.executor.start).toHaveBeenCalledTimes(1)
     // Letting go has to hand the message back, not just drop it: without the handback the Ticket still counts as having
@@ -329,7 +331,42 @@ describe('resume and stop', () => {
     // And it has to say so. Nothing else records that the message left this Ticket, so without this event a person
     // reading the log cannot tell a dropped request from one that went to Eval and started new work.
     expect(events.filter(event => event.type === 'ticket.refused').map(event => event.data))
-      .toEqual([{ ticketId, reason: 'assignments', waiting: 1, handedBack: 1 }])
+      .toEqual([{ ticketId, reason: 'handovers', waiting: 1, handedBack: 1 }])
+  })
+  it('keeps resuming a ticket whose Assignments were mostly the host putting its work back on its feet', async () => {
+    // Crashes are not a conversation. Nine of one real Ticket's seventeen Assignments were restarts, and counting them
+    // spent a budget that is about a person talking: a hard Ticket ran out of room because the host crashed, not because
+    // someone kept asking for more.
+    const events: { type: string; data: Record<string, unknown> }[] = []
+    const h = harness({}, { emit: event => events.push(event) })
+    const ticketId = await ended(h, 'executor')
+    const stored = h.repo.tickets.get(ticketId)!
+    const template = stored.assignments[0]!
+    h.repo.tickets.save({ ...stored,
+      assignments: Array.from({ length: 17 }, (_, index) => ({ ...template, id: `spent-${index}` })),
+      inputs: [...stored.inputs, ...Array.from({ length: 7 }, (_, index) => ({ id: `handover-${index}`, kind: 'resumed' as const, triggerId: `t${index}`, at: stored.updatedAt }))] })
+    h.engine.receive(trigger('2', { actor: guest }))
+    h.pump()
+    const after = h.repo.tickets.get(ticketId)!
+    expect(after.ended).toBeUndefined()
+    expect(after.assignments).toHaveLength(18)
+    expect(events.filter(event => event.type === 'ticket.refused')).toEqual([])
+  })
+  it('stops putting a ticket on its feet after a number of restarts no piece of work survives', async () => {
+    // The mirror of the limit above: "a crash does not spend the handover budget" must not become "a Ticket that keeps
+    // crashing is retried forever".
+    const events: { type: string; data: Record<string, unknown> }[] = []
+    const h = harness({}, { emit: event => events.push(event) })
+    const ticketId = await ended(h, 'executor')
+    const stored = h.repo.tickets.get(ticketId)!
+    const template = stored.assignments[0]!
+    h.repo.tickets.save({ ...stored, assignments: Array.from({ length: 31 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
+    h.engine.receive(trigger('2', { actor: guest }))
+    const after = h.repo.tickets.get(ticketId)!
+    expect(after.assignments).toHaveLength(31)
+    expect(after.undelivered).toEqual([])
+    expect(events.filter(event => event.type === 'ticket.refused').map(event => event.data))
+      .toEqual([{ ticketId, reason: 'recoveries', waiting: 1, handedBack: 1 }])
   })
   it('resumes an ended ticket an earlier version left with a person\'s message waiting, on the next pass', async () => {
     const h = harness()

@@ -426,7 +426,9 @@ it('tells the main Session when a Ticket lets waiting messages go, which is the 
   const stored = h.runtime.store.tickets.get(ticket.id)!
   const template = stored.assignments[0]!
   // As a Ticket that a person kept talking to looks: as many Assignments as one piece of work needs.
-  h.runtime.store.tickets.save({ ...stored, assignments: Array.from({ length: 10 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
+  h.runtime.store.tickets.save({ ...stored,
+    assignments: Array.from({ length: 11 }, (_, index) => ({ ...template, id: `spent-${index}` })),
+    inputs: [...stored.inputs, ...Array.from({ length: 10 }, (_, index) => ({ id: `handover-${index}`, kind: 'resumed' as const, triggerId: `t${index}`, at: stored.updatedAt }))] })
   await h.runTool(sessionId, 'orchestrator_report', { state: 'dropped', summary: '放这里' })
   await h.runtime.idle()
   const before = notices().length
@@ -434,7 +436,7 @@ it('tells the main Session when a Ticket lets waiting messages go, which is the 
   await h.runtime.idle()
   const refused = notices().slice(before).filter(notice => 'ticket_refused' in notice)
   expect(refused).toHaveLength(1)
-  expect(refused[0]).toMatchObject({ ticket_refused: { ticket_id: ticket.id, reason: 'assignments', messages: 1, handed_back: 1 } })
+  expect(refused[0]).toMatchObject({ ticket_refused: { ticket_id: ticket.id, reason: 'handovers', messages: 1, handed_back: 1 } })
 })
 
 it('tells the main Session of the settings, prompts, requeues and unsubscriptions others made, never of its own', async () => {

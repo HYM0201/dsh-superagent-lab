@@ -1,6 +1,6 @@
 /** Ports the core depends on. Sources, policies, assessors, executors, and channels are project-specific. */
-import type { Assignment, ChannelRef, Decision, DecisionKind, Mandate, MandateBasis, Strength, Thread, Ticket, TicketEndBy, TicketOutcome, Trigger }
-  from './model.ts'
+import type { Assignment, ChannelRef, Decision, DecisionKind, Mandate, MandateBasis, Strength, Thread, Ticket, TicketEndBy, TicketOutcome,
+  TicketRefusal, Trigger } from './model.ts'
 import type { Reason } from './reasons.ts'
 
 /** Gate admission result: either inadmissible with a reason code, or admissible with strength and MandateBasis. */
@@ -98,7 +98,7 @@ export interface DomainEvents {
    * that was dropped from one that went to Eval and started a new ticket, which is the difference between losing a request
    * and answering it elsewhere.
    */
-  'ticket.refused': { ticketId: string; reason: 'mandate' | 'assignments'; waiting: number; handedBack: number }
+  'ticket.refused': { ticketId: string; reason: TicketRefusal; waiting: number; handedBack: number }
   'ticket.ended': { ticketId: string; by: TicketEndBy; outcome: TicketOutcome; reason?: string }
   'assignment.started': { ticketId: string; assignmentId: string }
   'assignment.ended': { ticketId: string; assignmentId: string; reason: string }

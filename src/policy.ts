@@ -69,8 +69,8 @@ export function assessmentOutcome(assessment: Assessment, settings: Pick<Setting
     ...(assessment.task_kind ? { taskKind: assessment.task_kind } : {}) }
 }
 const DEFAULT_RULES = [
-  { id: 'copy', name: 'Copy fixes', enabled: true, instruction: 'Explicit requests to correct a typo, wording, punctuation or existing translation. Preserve product promises and business meaning.' },
-  { id: 'visual', name: 'Visual fixes', enabled: true, instruction: 'Explicit implementation requests for local spacing, alignment, overflow or styling, with a specified target or an objectively established existing standard/correct state to restore. Locating an element or calling it inconsistent, unattractive or hard to understand does not establish a target. Do not invent visual style, information hierarchy, rendering or interaction decisions. No redesign, new interaction or behavior. A known spacing defect does not authorize adjacent undefined restyling; assess only a clearly separable authorized scope. If direction or scope is unsettled, observe only: no acknowledgement, worker or unsolicited question.' },
+  { id: 'task', name: 'General task', enabled: true, instruction: 'Explicit requests to perform concrete work, such as writing or modifying code, creating or updating files, running commands, researching a subject, analyzing data, writing a report, or making a specific change. The request must name a clear goal or target.' },
+  { id: 'maintenance', name: 'Maintenance', enabled: true, instruction: 'Small, low-risk corrections to existing content or state: typos, wording, punctuation, formatting, spacing, or restoring a known good state. The target and expected outcome must be clear or objectively established.' },
 ]
 /** An assessment rule; its instruction may also specify PR reviewers and whether to wait for their approval. */
 export const RuleSchema = z.object({ id: RuleIdSchema, name: z.string().trim().min(1).max(LIMITS.ruleName), enabled: z.boolean(),

@@ -238,6 +238,12 @@ export interface Assignment {
   idleAt?: string
 }
 
+/**
+ * Why an ended Ticket took none of the messages that waited for it: its Mandate no longer holds, a person has resumed it
+ * as many times as one piece of work needs, or the host has put its work back on its feet too many times.
+ */
+export type TicketRefusal = 'mandate' | 'handovers' | 'recoveries'
+
 export type TicketInput =
   /** A Trigger on one of its Threads, or attached to it; `human` when a person wrote it. */
   | { id: string; kind: 'trigger'; triggerId: string; at: string; note?: string; human?: true

@@ -5,3 +5,6 @@ lib/
 coverage/
 .git-msg-tmp
 .gmt
+
+# Editor and tool scratch files
+*.bak-*
