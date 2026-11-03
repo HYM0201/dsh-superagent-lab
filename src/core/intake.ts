@@ -56,32 +56,32 @@ export class Intake extends EnginePart {
     const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
     const disposition = { fanout, ...context.length ? { context } : {}, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
+    if (trigger.human) this.holdOff(trigger, fanout.length)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the
     // Thread for context, and every bot's, goes to Eval.
-    if (!this.owners(trigger).length) {
-      this.holdOff(trigger)
-      this.queueForEval(trigger)
-    }
+    if (!this.owners(trigger).length) this.queueForEval(trigger)
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'
   }
   /**
-   * Tell a bound Session, the moment its message goes to Eval, that superagent is deciding it.
+   * Tell a bound Session, the moment its message reaches superagent, that this work is not its own.
    *
    * The Session's own agent starts the same words on its own clock: measured on this host, it ran its first command 20.1
-   * seconds after the message while Eval took 28.0 to decide, so even the acknowledgement an accept carries, which the
-   * ticket queues as early as it can, arrived 23.3 seconds after that agent had already done the work. Nothing earlier
-   * than Eval can know the outcome, so this says only what is already true at that instant: a decision is pending.
+   * seconds after the message, while Eval took 28.0 to decide and the acknowledgement an accept carries arrived at 43.5,
+   * 23.3 seconds after that agent had already done the work. Nothing can be earlier than the host reading the message, so
+   * this says only what is already true at that instant: either a decision is pending, or a worker already has it.
    *
-   * A message Eval ignores gets a line it did not need, which costs one sentence; a message it accepts no longer gets its
-   * work done twice, once by the worker and once by an agent that never heard a worker existed.
+   * A message Eval ignores gets a line it did not need, which costs one sentence; a message it accepts, or one a Ticket
+   * resumes on, no longer gets its work done twice, once by the worker and once by an agent that never heard one existed.
+   * @param taken - how many Tickets already have the message; zero means it waits on a decision.
    */
-  private holdOff(trigger: Trigger): void {
+  private holdOff(trigger: Trigger, taken: number): void {
     if (!trigger.human) return
     const channel = trigger.channel
     if (!channel) return
-    this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice', text: HOLD_OFF })
+    this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice',
+      text: taken ? TAKEN_ON : HOLD_OFF })
   }
 }
 
@@ -91,6 +91,10 @@ export class Intake extends EnginePart {
  */
 export const HOLD_OFF = '[dsh-superagent] This message is being assessed for a Ticket. Do not act on it yet: the work belongs to '
   + "the Ticket's worker, whose acknowledgement and result arrive here on their own."
+
+/** What a bound Session reads when a Ticket already resumed on its message, so the work is not waiting on a decision. */
+export const TAKEN_ON = '[dsh-superagent] A Ticket is already working on this message. Do not act on it: its worker owns '
+  + "the work, and its acknowledgement and result arrive here on their own."
 
 /**
  * The opening a person writes to carry on with the Ticket that just finished, matched at the start only.

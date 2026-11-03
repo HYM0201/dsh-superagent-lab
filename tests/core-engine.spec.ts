@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, HOLD_OFF, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
-  waitsForPerson } from '../src/core/index.ts'
+import { Engine, HOLD_OFF, MemoryRepositories, TAKEN_ON, UserError, followupOwners, key, runningAssignment, ticketOutcome,
+  ticketStage, waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, Trigger } from '../src/core/index.ts'
 
 const member = { source: 'chat', id: 'alice' }
@@ -316,6 +316,21 @@ describe('resume and stop', () => {
     expect(h.executor.start).toHaveBeenCalledTimes(2)
     // The message still reaches Eval as a follow-up, but no reopen Decision is needed or possible.
     expect(h.repo.decisions.byThread('chat:t1').filter(decision => decision.kind !== 'ignore')).toHaveLength(decisions)
+  })
+  it('tells a bound Session its message is already a worker\'s, on the route that resumes an Ticket as well as the one that waits for Eval', async () => {
+    // Measured on this host: the resume route sent nothing at all, so the Session's own agent ran the same command beside
+    // the worker. Both routes now say one line, and it names which one the message took.
+    const h = harness()
+    const ticketId = await ended(h, 'executor')
+    h.outbox.length = 0
+    h.engine.receive(resumes('2', { actor: guest }))
+    expect(h.outbox).toEqual([{ id: key('hold-off', '2'), channel: trigger('2').channel, kind: 'notice', text: TAKEN_ON }])
+    // A message nothing owns says the other thing: a decision is pending, not a worker already on it.
+    h.outbox.length = 0
+    h.engine.receive(trigger('9', { text: 'create ok9.txt', actor: guest, threads: [{ source: 'chat', id: 't9' }] }))
+    expect(h.outbox).toEqual([{ id: key('hold-off', '9'),
+      channel: trigger('9', { threads: [{ source: 'chat', id: 't9' }] }).channel, kind: 'notice', text: HOLD_OFF }])
+    void ticketId
   })
   it('leaves an ended ticket alone for a message about something else, and hands that message to Eval instead', async () => {
     const h = harness()
