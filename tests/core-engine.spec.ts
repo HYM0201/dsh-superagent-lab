@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
+import { Engine, HOLD_OFF, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, Trigger } from '../src/core/index.ts'
 
@@ -121,7 +121,10 @@ describe('eval', () => {
     expect(ticket).not.toHaveProperty('ended')
     expect(ticket.assignments).toEqual([expect.objectContaining({ state: 'running', startedAt: expect.any(String) })])
     expect(h.repo.threads.get('chat:t1')?.subscriptions).toEqual([ticket.id])
-    expect(h.outbox).toEqual([{ id: key('ack', '1'), channel: trigger('1').channel, text: 'ok', kind: 'acknowledgement', ticketId: ticket.id }])
+    // The hold-off notice leaves first: it is what stops the bound Session's own agent, before any acknowledgement
+    // can say the work is underway.
+    expect(h.outbox).toEqual([{ id: key('hold-off', '1'), channel: trigger('1').channel, text: HOLD_OFF, kind: 'notice' },
+      { id: key('ack', '1'), channel: trigger('1').channel, text: 'ok', kind: 'acknowledgement', ticketId: ticket.id }])
     expect(h.executor.start).toHaveBeenCalledOnce()
   })
   it('refuses to decide an eval that a later eval replaced, and decides the later one', async () => {
@@ -141,7 +144,8 @@ describe('eval', () => {
     expect(h.repo.decisions.byThread('chat:t1')).toEqual([])
     expect(h.repo.tickets.list()).toEqual([])
     expect(h.repo.threads.get('chat:t1')).toMatchObject({ evaluating: { id: evalId }, subscriptions: [] })
-    expect(h.outbox).toEqual([])
+    // Only a person's message earns a hold-off, and a refused accept records none of its own.
+    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), kind: 'notice' })])
   })
   it('records unavailable when the policy version changed during assessment', async () => {
     const h = harness()
@@ -1072,7 +1076,9 @@ describe('replies', () => {
     const ticketId = accepted(h).ticketId!
     // The acknowledgement of the accept stays; a later request for one reuses it.
     expect(h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '1', text: 'On it' })).toEqual({ id: key('ack', '1'), status: 'pending', reused: true })
-    expect(h.outbox.map(message => message.text)).toEqual(['ok'])
+    // The hold-off notice is not an acknowledgement, so it is filtered out here: this case is about the acknowledgement
+    // staying once and a later request for one reusing it.
+    expect(h.outbox.filter(message => message.kind === 'acknowledgement').map(message => message.text)).toEqual(['ok'])
     h.engine.receive(trigger('2', { actor: guest }))
     expect(h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'Looking' })).toEqual({ id: key('ack', '2'), status: 'pending', reused: false })
     h.engine.receive(trigger('3', { human: false }))
@@ -1276,7 +1282,8 @@ describe('Evals across Policy versions, revoked Mandates and mixed batches', () 
     expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['1', '2'])
     const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Fix', scope: 'small', reason: 'r', acknowledgement: 'ok' })
     expect(h.repo.tickets.get(decision.ticketId!)!.origin).toEqual({ triggerId: '1', triggerIds: ['1', '2'] })
-    expect(h.outbox).toEqual([expect.objectContaining({ id: key('ack', '1'), channel: trigger('1').channel })])
+    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), channel: trigger('1').channel, kind: 'notice' }),
+      expect.objectContaining({ id: key('ack', '1'), channel: trigger('1').channel })])
   })
 })
 describe('gaps', () => {

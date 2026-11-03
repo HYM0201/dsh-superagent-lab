@@ -55,9 +55,36 @@ export class Intake extends EnginePart {
     this.repo.triggers.saveDisposition(trigger.id, disposition)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the
     // Thread for context, and every bot's, goes to Eval.
-    if (!this.owners(trigger).length) this.queueForEval(trigger)
+    if (!this.owners(trigger).length) {
+      this.holdOff(trigger)
+      this.queueForEval(trigger)
+    }
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'
   }
+  /**
+   * Tell a bound Session, the moment its message goes to Eval, that superagent is deciding it.
+   *
+   * The Session's own agent starts the same words on its own clock: measured on this host, it ran its first command 20.1
+   * seconds after the message while Eval took 28.0 to decide, so even the acknowledgement an accept carries, which the
+   * ticket queues as early as it can, arrived 23.3 seconds after that agent had already done the work. Nothing earlier
+   * than Eval can know the outcome, so this says only what is already true at that instant: a decision is pending.
+   *
+   * A message Eval ignores gets a line it did not need, which costs one sentence; a message it accepts no longer gets its
+   * work done twice, once by the worker and once by an agent that never heard a worker existed.
+   */
+  private holdOff(trigger: Trigger): void {
+    if (!trigger.human) return
+    const channel = trigger.channel
+    if (!channel) return
+    this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice', text: HOLD_OFF })
+  }
 }
+
+/**
+ * What `holdOff` writes into the Session; the marker is the same one `dsh-channel` puts before every injected line, so an
+ * agent reading this sees a note from superagent rather than a person asking for something.
+ */
+export const HOLD_OFF = '[dsh-superagent] This message is being assessed for a Ticket. Do not act on it yet: the work belongs to '
+  + "the Ticket's worker, whose acknowledgement and result arrive here on their own."
