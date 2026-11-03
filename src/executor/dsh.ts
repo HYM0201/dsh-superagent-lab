@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { mkdir, rename, rmdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rename, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { key, latestAssignment, latestReport, liveTicket, runningAssignment, threadKey, waitsForPerson } from '../core/index.ts'
 import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
@@ -46,8 +46,8 @@ export const ARCHIVE_DIRECTORY = '_archive'
  * records the root itself — has nothing under `_archive` named after it.
  *
  * The sweep renames a second directory of the same name to `<name>-<ticket id, 8>` rather than overwrite the first, so
- * a Ticket archived twice is looked for under both names. A restore that only knew the first name would find nothing,
- * leave the Ticket's earlier work in the archive, and start the resumed worker in an empty directory.
+ * a Ticket archived twice is looked for under both names, and the second one is merged in beside the first: a restore
+ * that only knew the plain name would leave that work in the archive, and the resumed worker would run without it.
  *
  * Callers run this inside the preparation for the directory, not before it: the existence check and the move are two
  * steps, and two launches of one directory — the ordinary case under a shared root — would both pass the check and the
@@ -62,10 +62,33 @@ export async function restoreArchived(workspace: string, id?: string): Promise<v
   const name = basename(workspace)
   const exists = async (candidate: string): Promise<string | undefined> =>
     await stat(candidate).then(() => candidate, () => undefined)
-  const archived = await exists(join(archive, name)) ?? (id ? await exists(join(archive, `${name}-${id.slice(0, 8)}`)) : undefined)
-  if (!archived) return
+  const plain = await exists(join(archive, name))
+  const suffixed = id ? await exists(join(archive, `${name}-${id.slice(0, 8)}`)) : undefined
+  if (!plain && !suffixed) return
   await mkdir(dirname(workspace), { recursive: true })
-  await rename(archived, workspace)
+  await rename(plain ?? suffixed!, workspace)
+  // Both entries means this Ticket's work was swept more than once, so the later one holds files the restored copy may
+  // not. Merging rather than picking one leaves nothing behind in the archive for a Ticket that will never look again.
+  if (plain && suffixed) await mergeInto(suffixed, workspace)
+}
+
+/**
+ * Moves each entry of an archived copy into the restored directory, skipping names it already has.
+ *
+ * A name both copies hold is the older file, and the older file loses: the restored directory keeps the one the sweep
+ * renamed last. Nothing is deleted — what collided stays in the archive under its own name, and the archived directory
+ * goes only once it is empty.
+ * @param from - the archived copy still holding this Ticket's earlier work.
+ * @param into - the Ticket's directory, already restored.
+ */
+async function mergeInto(from: string, into: string): Promise<void> {
+  const present = async (candidate: string): Promise<boolean> => await stat(candidate).then(() => true, () => false)
+  for (const entry of await readdir(from)) {
+    const target = join(into, entry)
+    if (await present(target)) continue
+    await rename(join(from, entry), target)
+  }
+  await rmdir(from).catch(() => undefined)
 }
 /** How long a host stop waits for the workers' background work to stop. */
 const SHUTDOWN_STOP_MS = 10_000

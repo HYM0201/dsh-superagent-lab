@@ -71,17 +71,37 @@ describe('a workspace an archive sweep took', () => {
     expect(existsSync(join(workspace, 'report.md'))).toBe(true)
     expect(existsSync(join(root, '_archive', 'add-greeting-abc123-9f3e2d1c'))).toBe(false)
   })
-  it('prefers the plain name when both are in the archive, because that is the one the sweep renamed last', async () => {
-    // Both entries existing is a state only hand editing produces; taking the plain name keeps the common case cheap and
-    // leaves the suffixed one for the next run rather than guessing which holds newer work.
+  it('brings back the work both archived copies hold, keeping the plain name for a file they share', async () => {
+    // Two sweeps of one Ticket leave two archived directories. Restoring only the plain one would leave the later run's
+    // files in the archive for a Ticket that will never look there again, so both are brought back; a file they both
+    // hold keeps the plain copy, which is the one the sweep renamed last.
     const workspace = join(root, 'both-abc123')
     mkdirSync(join(root, '_archive', 'both-abc123'), { recursive: true })
     writeFileSync(join(root, '_archive', 'both-abc123', 'which.txt'), 'plain')
+    writeFileSync(join(root, '_archive', 'both-abc123', 'only-plain.txt'), 'plain only')
     mkdirSync(join(root, '_archive', 'both-abc123-9f3e2d1c'), { recursive: true })
     writeFileSync(join(root, '_archive', 'both-abc123-9f3e2d1c', 'which.txt'), 'suffixed')
+    writeFileSync(join(root, '_archive', 'both-abc123-9f3e2d1c', 'only-suffixed.txt'), 'suffixed only')
 
     await restoreArchived(workspace, '9f3e2d1c77aa0011')
 
     expect(readFileSync(join(workspace, 'which.txt'), 'utf8')).toBe('plain')
+    expect(readFileSync(join(workspace, 'only-plain.txt'), 'utf8')).toBe('plain only')
+    expect(readFileSync(join(workspace, 'only-suffixed.txt'), 'utf8')).toBe('suffixed only')
+    // The file they both held is not deleted: the older copy stays in the archive under its own name.
+    expect(readFileSync(join(root, '_archive', 'both-abc123-9f3e2d1c', 'which.txt'), 'utf8')).toBe('suffixed')
+  })
+  it('removes the suffixed entry from the archive once everything in it is back', async () => {
+    const workspace = join(root, 'merged-abc123')
+    mkdirSync(join(root, '_archive', 'merged-abc123'), { recursive: true })
+    writeFileSync(join(root, '_archive', 'merged-abc123', 'a.txt'), 'a')
+    mkdirSync(join(root, '_archive', 'merged-abc123-9f3e2d1c', 'notes'), { recursive: true })
+    writeFileSync(join(root, '_archive', 'merged-abc123-9f3e2d1c', 'notes', 'b.txt'), 'b')
+
+    await restoreArchived(workspace, '9f3e2d1c77aa0011')
+
+    expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('a')
+    expect(readFileSync(join(workspace, 'notes', 'b.txt'), 'utf8')).toBe('b')
+    expect(existsSync(join(root, '_archive', 'merged-abc123-9f3e2d1c'))).toBe(false)
   })
 })
