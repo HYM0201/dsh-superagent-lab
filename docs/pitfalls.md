@@ -226,3 +226,27 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 
 **判断方式**：失败信息里贴出实际 message，照抄它的片段。
 
+## 20. 备份文件会进仓库，把「模块清单」测试弄红
+
+我在 `src/` 与 `tests/` 旁边放 `.bak-*` 备份做反向验证，忘了删。`tests/docs.spec.ts` 的「列出 src 的每个模块」是把目录里每个文件与 007 架构表逐条比对，于是报 `expected [ 'src/policy.ts.bak-topic' ] to deeply equal []`——一次假失败，与我改的代码毫无关系。
+
+**判断方式**：`docs.spec.ts` 红了先看它报的路径是不是备份。
+
+**修法**：`.gitignore` 已加 `*.bak-*`；每轮反向验证结束都跑 `Get-ChildItem -Recurse -Filter *.bak-* -File` 确认清空。
+
+## 21. 改测试时忘了「默认规则已经被改过」
+
+`src/policy.ts` 的 `DEFAULT_RULES` 从 copy/visual 换成 task/maintenance 后，四个 spec 里硬编码 `rule_id: 'copy'` 的场景全部失败，报 `Exactly one assessment for every enabled rule is required`。这不是新缺陷，是默认值变了而测试还写着旧 id。
+
+**判断方式**：看到 `assessmentOutcome` 抛「every enabled rule」，先看 spec 里写死的 rule id 是否还等于当前 `DEFAULT_RULES`。
+
+**修法**：spec 里用 `settings.policy.rules[0].id` 取，或与默认值一起改。改完再跑一次 `model-surface`，它会以「legacy word」的形式暴露新规则文案里的禁用词（我写的 instruction 里有 `researching a topic`，被 `LEGACY` 表的 `/\btopics?\b/i` 抓到）。
+
+## 22. 工单生命周期额度必须区分「人续的」与「宿主恢复的」
+
+原熔断是 `ticket.assignments.length >= 10`。实测一张工单 23 次 Assignment 里只有 22 次是人的消息、另一张 17 次里只有 7 次——其余全是宿主重启或人按重试把同一件活再启动一次。用 Assignment 数作额度，等于「崩溃几次就把额度烧光」。
+
+**修法**：额度数 `inputs.filter(kind === 'resumed').length`（只在 `wake()` 里产生，精确等于「人后来的消息续了几次」），另设 `MAX_RECOVERIES = 30` 管崩溃恢复，两者各自拒绝并在事件/通知/面板里说明是哪一种。
+
+**验证方式**：把 `handovers()` 改成恒 0、把 `recoveries()` 改成恒 0、把计数换回 `assignments.length`，三次各自都会红（最后一次 2 failed，正好证明「旧口径把崩溃算成人说话」）。
+
