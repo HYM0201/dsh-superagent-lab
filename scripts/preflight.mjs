@@ -168,8 +168,33 @@ check('module guards use fileURLToPath', () => {
   const offenders = unsafeModuleGuards()
   return offenders.length ? { ok: false, detail: offenders.join(', ') } : { ok: true, detail: 'none' }
 })
+/**
+ * Spec file changes whose teardown removes a scratch directory with a bare `rmSync`.
+ *
+ * A directory something still holds open is refused with EPERM on Windows, so a bare removal makes a test fail on
+ * teardown instead of on what it asserts. Eighteen specs carried that; they all go through `removeTree` now, and this
+ * keeps a new one from reintroducing it. A targeted removal of one file is not flagged: there is no such window.
+ */
+function bareRemovals() {
+  const offenders = []
+  for (const path of changedFiles()) {
+    if (!path.startsWith('tests/') || !/\.spec\.tsx?$/.test(path)) continue
+    const text = readFileSync(join(REPO, path), 'utf8')
+    for (const line of text.split('\n')) {
+      if (!/rmSync\(\w+, \{ recursive: true, force: true \}\)/.test(line)) continue
+      if (!/afterEach|finally|teardown|stop\s*=/.test(line)) continue
+      offenders.push(path)
+      break
+    }
+  }
+  return offenders
+}
 check('the build is newer than the source', buildAge)
 check('the stored settings survive the schema', storedSettings)
+check('spec teardowns use removeTree', () => {
+  const offenders = bareRemovals()
+  return offenders.length ? { ok: false, detail: offenders.join(', ') } : { ok: true, detail: 'none' }
+})
 check('Tickets created since this build carry a kind', recentTicketKinds)
 if (process.argv.includes('--deploy')) check('the running host loaded this build', deploymentLoaded)
 
