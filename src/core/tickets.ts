@@ -400,8 +400,39 @@ export class Tickets extends EnginePart {
     for (const assignment of stopping) { assignment.state = 'ended'; assignment.endedAt = at }
     this.repo.tickets.save(ticket)
     this.letGo(ticketId, waiting, left)
+    this.retireSubscriptions(ticket)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
+  }
+  /**
+   * Stop an ended ticket from taking messages on the Threads it was about, except where it is the one a person's next
+   * message should resume.
+   *
+   * A Subscription used to outlive the ticket that made it, so every Ticket this Thread ever opened stayed a candidate
+   * for every later message: measured on this host, one message about a new file woke two Tickets that had ended the day
+   * before, each ran a worker on its own old mandate, and none started the work the message actually asked for. A Thread
+   * keeps one ended ticket — the one that ended last — so a person can still say "carry on" to the work they just saw
+   * finish, which is what a Subscription to an ended ticket is for.
+   */
+  private retireSubscriptions(ticket: Ticket): void {
+    const mine = new Set((ticket.origin?.triggerIds ?? []).flatMap(id => this.repo.triggers.get(id)?.threads ?? []).map(threadKey))
+    for (const id of ticket.inputs.flatMap(input => input.kind === 'trigger' ? [input.triggerId] : [])) {
+      for (const ref of this.repo.triggers.get(id)?.threads ?? []) mine.add(threadKey(ref))
+    }
+    for (const key of mine) {
+      const thread = this.repo.threads.get(key)
+      if (!thread?.subscriptions.includes(ticket.id)) continue
+      // Count the end this call just recorded, so the ticket ending now can be the one that stays.
+      const ended = thread.subscriptions
+        .map(other => this.repo.tickets.get(other))
+        .filter((other): other is Ticket => !!other?.ended && other.ended.by !== 'human'
+          && !thread.context?.includes(other.id))
+        .sort((a, b) => b.ended!.at.localeCompare(a.ended!.at))
+      const newest = ended[0]
+      // At most one ended ticket keeps this Thread: the reply to work that just finished should reach that work, and no
+      // other Ticket may take a message about something else.
+      for (const stale of ended) if (newest && stale.id !== newest.id) this.dropSubscriptions(key, 'executor', stale.id, 'ended')
+    }
   }
   /**
    * Whether a ticket's work has not finished at a close at `at`: its worker took up a person's message the ticket decides and

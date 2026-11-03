@@ -250,3 +250,40 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 
 **验证方式**：把 `handovers()` 改成恒 0、把 `recoveries()` 改成恒 0、把计数换回 `assignments.length`，三次各自都会红（最后一次 2 failed，正好证明「旧口径把崩溃算成人说话」）。
 
+## 23. 工单结束时不停订阅，僵尸工单会瓜分线程上每一条消息
+
+`Thread.subscriptions` 只增不减：`end()` 不摘，只有 `markUnrelated`（worker 活着时主动说「与我无关」）或人在面板点 unsubscribe 会摘。于是一台机器上**所有历史工单永久挂在同一个会话线程上**。
+
+实测（2026-11-03 12:53 冒烟）：在绑定会话里发一句「建 smoke.txt」，被两张前一天结束的工单同时截走——「在 H:\study 创建 test-b.txt」和「列出 H:\study 下有哪些文件」各起一个 worker，各自按**旧 mandate** 写了一个 smoke.txt 到自己目录，然后各自报 ready 结束。新工单一张都没建，`H:\dsh-workspace\_superagent-tickets` 一个文件都没有。三次发送 × 两张僵尸 = 6 次错误派工。
+
+这也是 `MAX_ASSIGNMENTS` 撞到 22 次的原因：同一线程上七张旧工单在抢同一条消息。
+
+**修法**：`end()` 末尾调 `retireSubscriptions(ticket)`——线程上所有 ended 工单里**只保留结束时间最新的一张**，其余摘掉。保留一张是为了「刚干完的活你还能接着说」这个真实用法。
+
+**判断方式**：一条消息产生了 N 个 worker，先查 `thread.subscriptions` 里有几张 ended 工单。
+
+## 24. 换默认规则时，四个 spec 里写死的 rule id 会一起红
+
+`DEFAULT_RULES` 从 copy/visual 换成 task/maintenance 后，`tests/model-surface.spec.ts`、`tests/runtime.spec.ts`、`tests/policy.spec.ts`、`tests/runtime-concurrency.spec.ts` 里硬编码 `rule_id: 'copy'` 的场景全部报 `Exactly one assessment for every enabled rule is required`（`src/policy.ts:51`）。
+
+改完还会剩 `legacy word "topic"`：新 task 规则文案里的 `researching a topic` 撞上 `LEGACY` 表的 `/\btopics?\b/i`。改成 `researching a subject`。
+
+**判断方式**：看到「every enabled rule」，先比 spec 里的 rule id 与当前 `DEFAULT_RULES`；再跑一次 model-surface，它会以 legacy word 暴露新文案里的禁用词。
+
+## 25. 断言运行时时序，要断言「动作」而不是「中间状态」
+
+写 `resumes the ended ticket that finished last` 这条测试时，我断言 `ticket.ended` 变成 undefined 来证明「复活」。它一直失败——因为 worker 还在跑，跑完会 `report({state:'dropped'})` 又把工单结束掉，两次变化互相覆盖。
+
+**判断方式**：证明「复活」应该断言 `assignments.length` 加一（复活必然派新 Assignment），而不是断言某个会被下一步改掉的字段。
+
+## 26. 测试里的线程 key 前缀要用测试自己的 Source
+
+我照抄了本会话的 `dsh:${CHAT}:om_1` 当线程 key，但那条测试用的是 feishu，实际 key 是 `feishu:oc_team:om_1`，于是 `store.threads.get(thread)!` 是 undefined，报 `Cannot read properties of undefined (reading 'subscriptions')`。
+
+**判断方式**：报 `Cannot read properties of undefined` 而那一行是 `threads.get(...)!`，先打印 `store.threads.list().map(t => t.key)` 看真实 key。
+
+## 27. 两个进程同时在跑 orchestrator，端口会变
+
+重启后端口不是固定的：本次实测 `10559 → 21023 → 4798 → 13264`。每轮重启都要从运行时上下文里重新读 Web GUI URL，不能沿用上一轮的。
+
+**判断方式**：`Invoke-RestMethod` 报 `无法连接到远程服务器`，先看上下文里的 URL 是不是变了。

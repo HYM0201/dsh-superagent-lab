@@ -1246,7 +1246,11 @@ it('keeps the receipt of a message withdrawn while it went out, so its id is not
   expect([runtime.store.receipts.get('raced'), runtime.effects.pending('reply')]).toEqual([expect.objectContaining({ text: 'Done', status: 'sent' }), false])
 })
 
-it('resumes several ended tickets on one thread from one message without the launch waiting on itself', async () => {
+it('resumes the ended ticket that finished last on one thread from one message, and leaves the older one ended', async () => {
+  // A Subscription used to outlive the ticket that made it, so one message resumed every ticket this thread had ever
+  // opened: measured on this host, a request to create a new file woke two tickets that had ended the day before, each
+  // ran a worker on its own old mandate, and none started the work the message asked for. A Thread keeps one ended
+  // ticket, the one a person would still mean by "carry on".
   const first = await acceptedTicket()
   const other = feishu('30', '@bot 顺手把这里也改了', { root_id: undefined })
   await receive(other)
@@ -1256,10 +1260,20 @@ it('resumes several ended tickets on one thread from one message without the lau
   await receive(another)
   await runTool(first.sessionId, 'orchestrator_trigger_handback', { trigger_id: another.id, reason: 'Another change.' })
   const second = await acceptedTicket(another)
-  for (const ticket of [first, second]) await runTool(ticket.sessionId, 'orchestrator_report', { state: 'dropped', summary: 'nothing to do' })
+  // The first ends first, then the second: the second is the one a person's next message means.
+  await runTool(first.sessionId, 'orchestrator_report', { state: 'dropped', summary: 'nothing to do' })
+  await vi.waitFor(() => expect(runtime.store.tickets.get(first.ticket.id)!.ended).toBeDefined(), { timeout: 3000 })
+  await runTool(second.sessionId, 'orchestrator_report', { state: 'dropped', summary: 'nothing to do' })
+  await vi.waitFor(() => expect(runtime.store.tickets.get(second.ticket.id)!.ended).toBeDefined(), { timeout: 3000 })
+  const thread = `feishu:${CHAT}:om_1`
+  // The older ticket holds no Subscription to this Thread any more, so the message reaches only the newer one.
+  expect(runtime.store.threads.get(thread)!.subscriptions).toEqual([second.ticket.id])
+  const before = runtime.store.tickets.get(second.ticket.id)!.assignments.length
   await receive(feishu('32', '还有问题', { mentions: [], root_id: 'om_1', sender_id: 'ou_guest' }))
-  await vi.waitFor(() => expect([first, second].map(ticket => runtime.store.tickets.get(ticket.ticket.id)!.ended)).toEqual([undefined, undefined]), { timeout: 3000 })
-  await vi.waitFor(() => expect([first, second].map(ticket => runtime.store.tickets.get(ticket.ticket.id)!.assignments.at(-1)!.state)).toEqual(['running', 'running']), { timeout: 3000 })
+  // Asserted on what the resume did, not on a race with the worker: a resumed ticket gets one more Assignment.
+  await vi.waitFor(() => expect(runtime.store.tickets.get(second.ticket.id)!.assignments.length).toBe(before + 1), { timeout: 3000 })
+  // The older one took nothing: no new Assignment, and it is still the ended ticket it was.
+  expect(runtime.store.tickets.get(first.ticket.id)!.assignments).toHaveLength(first.ticket.assignments.length)
 })
 
 it('attaches a message to an ended ticket and so resumes it', async () => {
