@@ -49,8 +49,7 @@ const BLOCKS: Record<'policy' | 'eval' | 'executor' | 'source', Block> = {
     parse: value => ExecutorConfigSchema.parse(value),
     merge: (settings, value) => ({ ...settings, executor: value as SettingsValue['executor'] }),
     // Only the management panel may modify shell execution paths or commands.
-      // Only the management panel may modify shell execution paths or commands.
-      guard: (current, candidate, origin) => {
+    guard: (current, candidate, origin) => {
         if (origin !== 'panel' && environment(current) !== environment(candidate)) throw new UserError('panelOnlyEnvironment')
         // A save that empties a route it did not have to touch is refused: the panel does not render those fields, so a
         // stale draft would drop them silently. Measured on this host - revision 41 saved a directory change and left all

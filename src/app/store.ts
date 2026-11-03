@@ -183,24 +183,62 @@ export class Store implements Repositories {
   /** Versioned settings snapshots; the current settings are the snapshot of the latest revision. */
   private readonly settingsVersions = new Versions<SettingsVersion>(this, KV.settings.revision, KV.settings.version)
   /**
-   * The current settings, falling back to defaults when the stored document no longer satisfies the schema.
+   * The current settings, keeping every value the schema still accepts when one of them no longer does.
    *
    * The stored value is read on every use and the plugin refuses to start if this throws, so a rule that tightens later
    * would strand a deployment on data it wrote while the rule was looser: measured, this host had `executor.directory` set
    * to `/srv/work` — saved by the panel when only a leading slash was accepted — and the platform-aware rule now refuses
    * it, which would have left the plugin unable to start until a person edited the database by hand.
    *
-   * Writing still fails strictly (`saveSettings` parses, so a bad value is refused at the point it is entered); only the
-   * read is forgiving, because a deployment that cannot start cannot be repaired from the panel that would fix it.
+   * Falling back to the defaults fixes the start and loses the deployment: measured, that is exactly what happened on
+   * 2026-11-03 — the panel opened against the defaults, saved the eval block, and wrote the defaults back, so revision 41
+   * replaced six bound Sessions, both allowlists and the main model with an empty document. So the fallback is per value,
+   * not per document: only the refused leaf is dropped and the rest is kept.
+   *
+   * Writing still fails strictly (`saveSettings` parses, so a bad value is refused at the point it is entered).
    */
   settings(): Settings {
     const stored = this.settingsVersions.current()?.settings
     if (stored === undefined) return SettingsSchema.parse({})
     const parsed = SettingsSchema.safeParse(stored)
     if (parsed.success) return parsed.data
-    this.report(new Error(`stored settings no longer satisfy the schema, so defaults are in use: ${parsed.error.issues
+    const repaired = this.repair(stored)
+    if (repaired) {
+      this.report(new Error(`stored settings hold values the schema refuses, so these were dropped and the rest kept: ${repaired.dropped.join(', ')}`.slice(0, 500)))
+      return repaired.value
+    }
+    this.report(new Error(`stored settings no longer satisfy the schema and could not be repaired, so defaults are in use: ${parsed.error.issues
       .map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`.slice(0, 500)))
     return SettingsSchema.parse({})
+  }
+  /**
+   * Drops only the leaves the schema refuses, so one stale value cannot take the rest of the document with it.
+   *
+   * Each round re-parses and removes the first refused path. A path already removed but still refused is required with no
+   * default, so the retry steps up to its container and removes that instead. `undefined` means no repair was found.
+   */
+  private repair(stored: unknown): { value: Settings; dropped: string[] } | undefined {
+    const value = structuredClone(stored) as Record<string, unknown>
+    const dropped: string[] = []
+    const tried = new Set<string>()
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const parsed = SettingsSchema.safeParse(value)
+      if (parsed.success) return { value: parsed.data, dropped }
+      const issue = parsed.error.issues[0]
+      if (!issue || issue.path.length === 0) return undefined
+      const refused = issue.path.map(String)
+      const path = tried.has(refused.join('.')) ? refused.slice(0, -1) : refused
+      if (path.length === 0) return undefined
+      tried.add(refused.join('.'))
+      const parent = path.slice(0, -1).reduce<unknown>((node, part) =>
+        node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined, value)
+      if (!parent || typeof parent !== 'object') return undefined
+      const last = path[path.length - 1]!
+      if (Array.isArray(parent)) parent.splice(Number(last), 1)
+      else delete (parent as Record<string, unknown>)[last]
+      dropped.push(path.join('.'))
+    }
+    return undefined
   }
   /** Revision of one settings block; each configuration page saves against its own block for optimistic concurrency. */
   blockRevision(block: SettingsSave): number { return this.get(KV.settings.block(block)) ?? 0 }

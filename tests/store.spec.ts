@@ -273,24 +273,38 @@ it('reads `%` and `_` in a key prefix and a search query as written, not as patt
   store.close()
 })
 
-it('falls back to defaults and reports it when the stored settings no longer satisfy the schema', () => {
+it('drops only the value the schema refuses, so one stale field cannot take the deployment with it', () => {
   // The read has to be forgiving: the plugin refuses to start if `settings()` throws, and a rule that tightens later
   // would strand a deployment on data it wrote while that rule was looser. Measured on this host, `executor.directory`
   // was saved as `/srv/work` by a build that took only a leading slash, which the platform-aware rule then refused.
+  //
+  // Falling back to the whole-document defaults fixed the start and lost the deployment: measured on 2026-11-03, the
+  // panel opened against those defaults and wrote them back, so revision 41 replaced six bound Sessions, both allowlists
+  // and the main model with an empty document. So the assertion is not only that the read succeeds.
   const reports: string[] = []
   const store = new Store(join(directory, 'orchestrator.sqlite'), error => reports.push(String(error)))
   // A value no rule on any platform accepts, written behind `saveSettings` the way a version stored by an older build
   // arrives: `saveSettings` parses strictly by design, so it is the wrong door to test the read through.
   const sound = SettingsSchema.parse({})
+  const kept = {
+    paused: true,
+    sources: { dsh: { enabled: true, config: { sessions: [{ id: 'session-keep-me' }], pollSeconds: 15 } } },
+    policy: { rules: [], sources: { dsh: { allowed: [{ id: 'local-user' }], admission: {} } } },
+  }
   const revision = 1
   store.set(KV.settings.revision, revision)
   store.set(KV.settings.version(revision), { revision, savedAt: new Date().toISOString(), source: 'panel' as const,
-    policyVersion: '', policyChanged: false, notified: [], settings: { ...sound, executor: { ...sound.executor, directory: 'relative\\path' } } })
+    policyVersion: '', policyChanged: false, notified: [],
+    settings: { ...sound, ...kept, executor: { ...sound.executor, directory: 'relative\\path' } } })
   reports.length = 0
   const settings = store.settings()
   expect(settings.executor.directory).toBe('')
-  expect(settings.executor.maxWorkers).toBe(SettingsSchema.parse({}).executor.maxWorkers)
-  // The mismatch is reported, not swallowed: a deployment running on defaults with no trace is worse than a failure.
+  expect(settings.executor.maxWorkers).toBe(sound.executor.maxWorkers)
+  // Everything else survives, which is the property the whole-document fallback destroyed.
+  expect(settings.paused).toBe(true)
+  expect(settings.sources.dsh?.config).toEqual({ sessions: [{ id: 'session-keep-me' }], pollSeconds: 15 })
+  expect(settings.policy.sources.dsh?.allowed).toEqual([{ id: 'local-user' }])
+  // The mismatch is reported by name, not swallowed: a deployment silently running without a bound Session is worse.
   expect(reports).toHaveLength(1)
   expect(reports[0]).toContain('executor.directory')
   // Closing here is what `afterEach` needs: on Windows the temporary directory cannot be removed while the database
