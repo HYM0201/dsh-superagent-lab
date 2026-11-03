@@ -61,7 +61,7 @@ it('delivers nothing to a ticket a person stopped while an earlier ticket\'s del
   const two = await h.acceptedTicket(feishu('5', '@bot 修二'))
   await h.runtime.settings.pause(true, 'panel')
   h.runtime.receive(feishu('2', '一的补充', { mentions: [], root_id: 'om_1', sender_id: 'ou_guest' }))
-  h.runtime.receive(feishu('6', '二的补充', { mentions: [], root_id: 'om_5', sender_id: 'ou_guest' }))
+  h.runtime.receive(feishu('6', '继续', { mentions: [], root_id: 'om_5', sender_id: 'ou_guest' }))
   // Tickets are processed newest-first, so holding ticket two pauses the pass before ticket one is delivered.
   const gate = deferred()
   const held = holdSession(two.sessionId, gate.promise)
@@ -642,7 +642,9 @@ describe('what a worker read', () => {
     await h.runTool(one.sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' }); await h.runtime.idle()
     idle(one.sessionId)
     await later()
-    return { one, thanks: feishu('2', '@bot 谢谢', { root_id: 'om_1' }), ticket: () => h.runtime.store.tickets.get(one.ticket.id)! }
+    // No mention: a message that carries on with the work that just ended is what resumes it now, and an addressed one
+    // would be new work instead.
+    return { one, thanks: feishu('2', '继续', { root_id: 'om_1', mentions: [] }), ticket: () => h.runtime.store.tickets.get(one.ticket.id)! }
   }
   /** Deliveries to a Session of a message with `text` fail until the returned function lets them through. */
   function failing(sessionId: string, text: string) {
@@ -662,7 +664,7 @@ describe('what a worker read', () => {
   }
   it('sends to Eval a message that woke a ticket and that a retry delivered after a progress report, at a dropped report', async () => {
     const { one, thanks, ticket } = await completed()
-    const pass = failing(one.sessionId, '谢谢')
+    const pass = failing(one.sessionId, '继续')
     h.runtime.receive(thanks); await h.runtime.idle()
     expect(ticket().delivery).toBeDefined()
     await h.runTool(one.sessionId, 'orchestrator_report', { state: 'progress', summary: 'Looking' })
@@ -738,7 +740,7 @@ describe('what a worker read', () => {
   })
   it('counts a message a retry delivered to its idle worker as read by the report of the turn it woke', async () => {
     const { one, thanks, ticket } = await completed()
-    const pass = failing(one.sessionId, '谢谢')
+    const pass = failing(one.sessionId, '继续')
     h.runtime.receive(thanks); await h.runtime.idle()
     idle(one.sessionId)
     await vi.waitFor(() => expect(latestAssignment(ticket())?.report?.state).toBe('waiting'))
@@ -842,7 +844,7 @@ it('resumes an ended ticket a person wrote to during a pause once it lifts, unde
   const first = await ended('1'), second = await ended('3')
   const followUp = async (id: string, root: string) => {
     await h.runtime.settings.pause(true, 'panel')
-    h.runtime.receive(feishu(id, '再改一下', { mentions: [], root_id: root })); await h.runtime.idle()
+    h.runtime.receive(feishu(id, '继续', { mentions: [], root_id: root })); await h.runtime.idle()
   }
   // While processing is paused, the message waits on the ended ticket; the first pass after the pause resumes it.
   await followUp('2', 'om_1')

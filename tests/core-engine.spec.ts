@@ -8,6 +8,10 @@ const guest = { source: 'chat', id: 'guest' }
 function trigger(id: string, overrides: Partial<Trigger> = {}): Trigger {
   return { id, source: 'chat', threads: [{ source: 'chat', id: 't1' }], actor: member, human: true, at: `2026-09-23T00:00:${id.padStart(2, '0')}Z`, text: `message ${id}`, channel: { source: 'chat', thread: 't1', address: { message: id } }, meta: {}, ...overrides }
 }
+/** The message a person writes to carry on with the Ticket that just finished, which is the only one that resumes it. */
+function resumes(id: string, overrides: Partial<Trigger> = {}): Trigger {
+  return trigger(id, { text: `继续 ${id}`, ...overrides })
+}
 interface Hooks {
   emit?: (event: { type: string; data: Record<string, unknown> }) => void
   prepareTicket?: EngineOptions['prepareTicket']
@@ -192,7 +196,7 @@ describe('subscription fan-out', () => {
     const h = harness()
     const decision = accepted(h)
     const requests = h.requests.length
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     const ticket = h.repo.tickets.get(decision.ticketId!)!
     expect(ticket.inputs).toEqual([expect.objectContaining({ kind: 'trigger', triggerId: '2' })])
     expect(ticket.undelivered).toEqual([])
@@ -234,12 +238,12 @@ describe('subscription fan-out', () => {
     const decision = accepted(h)
     h.engine.report(decision.ticketId!, { state: 'ready', summary: 'done' })
     h.setVersion('revoked')
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     expect(h.repo.tickets.get(decision.ticketId!)).toMatchObject({ ended: expect.anything(), undelivered: [] })
     h.setVersion('v1')
     h.pump()
     expect(h.repo.tickets.get(decision.ticketId!)!.ended).toBeDefined()
-    h.engine.receive(trigger('3', { actor: guest })); h.pump(); h.pump()
+    h.engine.receive(resumes('3', { actor: guest })); h.pump(); h.pump()
     const ticket = h.repo.tickets.get(decision.ticketId!)!
     expect(ticket.assignments).toHaveLength(2)
     expect(ticket.inputs.filter(input => input.kind === 'resumed')).toHaveLength(1)
@@ -302,7 +306,7 @@ describe('resume and stop', () => {
     const ticketId = await ended(h, 'executor')
     const decisions = h.repo.decisions.byThread('chat:t1').length
     // It resumes as the message arrives, before any Eval of it.
-    h.engine.receive(trigger('2', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest }))
     expect(h.repo.tickets.get(ticketId)!.ended).toBeUndefined()
     h.pump()
     const ticket = h.repo.tickets.get(ticketId)!
@@ -312,6 +316,21 @@ describe('resume and stop', () => {
     expect(h.executor.start).toHaveBeenCalledTimes(2)
     // The message still reaches Eval as a follow-up, but no reopen Decision is needed or possible.
     expect(h.repo.decisions.byThread('chat:t1').filter(decision => decision.kind !== 'ignore')).toHaveLength(decisions)
+  })
+  it('leaves an ended ticket alone for a message about something else, and hands that message to Eval instead', async () => {
+    const h = harness()
+    const ticketId = await ended(h, 'executor')
+    const before = h.repo.tickets.get(ticketId)!.assignments.length
+    // A message that asks for other work is new work: no resume, no extra Assignment, and Eval gets to decide it.
+    h.engine.receive(trigger('2', { text: 'create ok2.txt', actor: guest }))
+    const ticket = h.repo.tickets.get(ticketId)!
+    expect(ticket.ended).toBeDefined()
+    expect(ticket.assignments).toHaveLength(before)
+    expect(ticket.inputs.filter(input => input.kind === 'resumed')).toEqual([])
+    expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['2'])
+    // A message that only mentions carrying on is still new work: it must not be read as one.
+    h.engine.receive(trigger('3', { text: 'keep researching this topic', actor: guest }))
+    expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['2', '3'])
   })
   it('stops resuming a ticket a person has resumed as many times as one piece of work needs', async () => {
     // A conversation grows one Ticket forever: measured on this host, twenty-two handovers on a single Ticket. Past the
@@ -324,7 +343,7 @@ describe('resume and stop', () => {
     h.repo.tickets.save({ ...stored,
       assignments: Array.from({ length: 11 }, (_, index) => ({ ...template, id: `spent-${index}` })),
       inputs: [...stored.inputs, ...Array.from({ length: 10 }, (_, index) => ({ id: `handover-${index}`, kind: 'resumed' as const, triggerId: `t${index}`, at: stored.updatedAt }))] })
-    h.engine.receive(trigger('2', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest }))
     const after = h.repo.tickets.get(ticketId)!
     expect(after.assignments).toHaveLength(11)
     // The launch it already had, and no second one: the Ticket let the message go instead of taking it.
@@ -349,7 +368,7 @@ describe('resume and stop', () => {
     h.repo.tickets.save({ ...stored,
       assignments: Array.from({ length: 17 }, (_, index) => ({ ...template, id: `spent-${index}` })),
       inputs: [...stored.inputs, ...Array.from({ length: 7 }, (_, index) => ({ id: `handover-${index}`, kind: 'resumed' as const, triggerId: `t${index}`, at: stored.updatedAt }))] })
-    h.engine.receive(trigger('2', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest }))
     h.pump()
     const after = h.repo.tickets.get(ticketId)!
     expect(after.ended).toBeUndefined()
@@ -365,7 +384,7 @@ describe('resume and stop', () => {
     const stored = h.repo.tickets.get(ticketId)!
     const template = stored.assignments[0]!
     h.repo.tickets.save({ ...stored, assignments: Array.from({ length: 31 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
-    h.engine.receive(trigger('2', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest }))
     const after = h.repo.tickets.get(ticketId)!
     expect(after.assignments).toHaveLength(31)
     expect(after.undelivered).toEqual([])
@@ -410,7 +429,7 @@ describe('resume and stop', () => {
     const h = harness()
     const decision = accepted(h)
     // Follow-ups that reached the ticket: the gate judges them when the main Session acts on one, a guest's as inferred.
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     expect(h.engine.decide('2', { kind: 'stop', ticketId: decision.ticketId!, reason: 'x' })).toMatchObject({ kind: 'ignore',
       strength: 'inferred', reason: [{ code: 'stopNotExplicit' }] })
     h.engine.receive(trigger('3')); h.pump()
@@ -423,7 +442,7 @@ describe('follow-ups', () => {
   it('takes a follow-up an older version queued out of the queue without a Decision, and keeps one sent to Eval again', () => {
     const h = harness()
     accepted(h)
-    h.engine.receive(trigger('2', { actor: guest })); h.engine.receive(trigger('3', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest })); h.engine.receive(trigger('3', { actor: guest }))
     // As an older version left them: both queued for Eval; a person sent the second there again.
     const thread = h.repo.threads.get('chat:t1')!
     h.repo.threads.save({ ...thread, pending: ['2', '3'] })
@@ -435,7 +454,7 @@ describe('follow-ups', () => {
   it('decides a follow-up in a gate-only Eval beside the Eval its Thread has in progress, which goes on', () => {
     const h = harness()
     const decision = accepted(h)
-    h.engine.receive(trigger('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
     const evaluating = h.repo.threads.get('chat:t1')!.evaluating!
     h.engine.receive(trigger('3'))
     expect(h.engine.decide('3', { kind: 'stop', ticketId: decision.ticketId!, reason: 'stop it' })).toMatchObject({ kind: 'stop',
@@ -446,7 +465,7 @@ describe('follow-ups', () => {
   it('leaves the Thread free for a later request that reaches no ticket', () => {
     const h = harness()
     const decision = accepted(h)
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     h.engine.stopTicket(decision.ticketId!, 'not needed')
     // The follow-up held no Eval while the ticket decided it, so the next request is assessed at once rather than after a
     // timeout, together with the follow-up, which the stop let go of before its worker took it up.
@@ -505,17 +524,17 @@ describe('context threads and notes', () => {
     const ticketId = accepted(h).ticketId!
     expect(h.engine.followForContext(ticketId, { source: 'chat', id: 'issue' })).toBe(true)
     expect(h.engine.followForContext(ticketId, { source: 'chat', id: 'issue' })).toBe(false)
-    h.engine.receive(trigger('2', { threads: [{ source: 'chat', id: 'issue' }] })); h.settle()
+    h.engine.receive(resumes('2', { threads: [{ source: 'chat', id: 'issue' }] })); h.settle()
     expect(h.repo.tickets.get(ticketId)!.inputs.map(input => input.kind === 'trigger' && input.triggerId)).toEqual(['2'])
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
-    h.engine.receive(trigger('3', { threads: [{ source: 'chat', id: 'issue' }] }))
+    h.engine.receive(resumes('3', { threads: [{ source: 'chat', id: 'issue' }] }))
     expect(h.repo.tickets.get(ticketId)!.ended).toBeDefined()
     // Attached by the main Session, the Thread is the ticket's own, and a person's later message there resumes it.
     h.engine.attach(ticketId, '3'); h.settle()
     expect(h.repo.threads.get('chat:issue')).toMatchObject({ context: [] })
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect(h.repo.tickets.get(ticketId)!.ended).toBeDefined()
-    h.engine.receive(trigger('4', { threads: [{ source: 'chat', id: 'issue' }] }))
+    h.engine.receive(resumes('4', { threads: [{ source: 'chat', id: 'issue' }] }))
     expect(h.repo.tickets.get(ticketId)!.ended).toBeUndefined()
   })
   it('counts a message on a Thread a ticket follows only for context as none of its follow-ups, and lifts no block with it', () => {
@@ -594,7 +613,7 @@ describe('follow-up owners', () => {
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'progress', summary: 'working' })
     // The worker acknowledges one of two messages, and its final report was on its way before it took up the other.
-    h.tick(1); h.engine.receive(trigger('2')); h.engine.receive(trigger('3')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.engine.receive(trigger('3')); h.settle()
     h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'On it' })
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['3'])
@@ -609,7 +628,7 @@ describe('follow-up owners', () => {
       h.engine.bindThread(ticketId, { source: 'gh', id: 'pr-9' }, true)
       h.engine.report(ticketId, { state: 'ready', summary: 'PR ready' })
       // A person asks for one more change, which the worker takes up or has not yet, and the pull request merges meanwhile.
-      h.tick(1); h.engine.receive(trigger('2')); h.settle()
+      h.tick(1); h.engine.receive(resumes('2')); h.settle()
       if (taken) h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'On it' })
       h.engine.threadClosed({ source: 'gh', id: 'pr-9' }, 'merged', '2026-09-23T00:00:01Z')
       // One it has not taken up leaves the merge to end the ticket, and goes to Eval.
@@ -626,7 +645,7 @@ describe('follow-up owners', () => {
       const ticketId = accepted(h).ticketId!
       // The ticket ends before its worker took up a person's message, which goes to Eval; a later message may resume it.
       h.engine.report(ticketId, { state: 'progress', summary: 'working' })
-      h.tick(1); h.engine.receive(trigger('2')); h.settle()
+      h.tick(1); h.engine.receive(resumes('2')); h.settle()
       h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
       if (resumed) { h.tick(1); h.engine.receive(trigger('3')) }
       h.pump()
@@ -657,7 +676,7 @@ describe('follow-up owners', () => {
   it('counts a question the final report answers as taken up, so it does not come back as a candidate beside its answer', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.report(ticketId, { state: 'ready', summary: 'It reads the config.', answers: '2' })
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual([])
     expect(h.repo.triggers.disposition('2')).toMatchObject({ fanout: [ticketId], acked: [ticketId] })
@@ -675,7 +694,7 @@ describe('follow-up owners', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'progress', summary: 'working' })
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.outbox.push({ id: key('ack', '2'), channel: trigger('2').channel!, text: 'On it', kind: 'acknowledgement', ticketId })
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect([h.repo.threads.get('chat:t1')!.pending, h.repo.triggers.disposition('2')!.fanout]).toEqual([[], [ticketId]])
@@ -686,10 +705,10 @@ describe('follow-up owners', () => {
     h.engine.report(ticketId, { state: 'ready', summary: 'done' })
     // A person's thanks resumes the ticket, and its worker takes it into a step first, a moment after its Assignment started,
     // as the Executor delivers it; a request comes while it reports that nothing is left.
-    h.tick(1); h.engine.receive(trigger('2'))
+    h.tick(1); h.engine.receive(resumes('2'))
     h.tick(1); h.engine.assignmentStarted(ticketId, h.repo.tickets.get(ticketId)!.assignments.at(-1)!.id)
     h.tick(1); h.settle(); h.read(ticketId)
-    h.tick(1); h.engine.receive(trigger('3')); h.settle()
+    h.tick(1); h.engine.receive(resumes('3')); h.settle()
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['3'])
   })
@@ -709,7 +728,7 @@ describe('follow-up owners', () => {
     const h = harness()
     const stopped = accepted(h).ticketId!, other = accepted(h, '5', 't5').ticketId!
     h.engine.bindThread(other, { source: 'chat', id: 't1' }, false)
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.decide('2', { kind: 'stop', ticketId: stopped, reason: 'asked to stop' })
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual([])
     h.engine.report(other, { state: 'dropped', summary: 'nothing to do' })
@@ -734,11 +753,11 @@ describe('follow-up owners', () => {
   it('keeps a follow-up two tickets reached with the one that did not hand it back, and queues it once neither decides it', () => {
     const h = harness()
     const first = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.handback(first, '2', 'another change'); h.pump()
     const second = h.decide(h.requests.at(-1)!, accept).ticketId!
     h.settle()
-    h.tick(1); h.engine.receive(trigger('3')); h.settle()
+    h.tick(1); h.engine.receive(resumes('3')); h.settle()
     expect(h.repo.triggers.disposition('3')!.fanout).toEqual([first, second])
     expect(h.engine.handback(first, '3', 'for the other ticket')).toBe(false)
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual([])
@@ -916,7 +935,7 @@ describe('attach', () => {
   it('sends the routing note for a message the worker has, ends an Eval that holds only that message, and refuses a ticket a person stopped or the Policy no longer holds', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     expect(h.delivered.map(([, input]) => input)).toEqual([key('input', ticketId, 'trigger', '2')])
     // The follow-up reached the ticket without an Eval, and is its worker's to judge; sent to Eval again by a person, it is judged there.
     expect(h.engine.candidate('2')).toBeUndefined()
@@ -969,7 +988,7 @@ describe('direct decisions', () => {
     expect(h.engine.decide('1', { kind: 'accept', title: 'Again', scope: 'small', reason: 'routed' })).toEqual(decision)
     // A guest's follow-up reached that ticket without an Eval: its worker decides it, and only what the worker hands back can
     // become new work, under the gate's authority, inferred.
-    h.engine.receive(trigger('2', { actor: guest })); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.pump()
     const ticketId = decision.ticketId!
     expect(() => h.engine.decide('2', { kind: 'accept', title: 'Fix', scope: 'small', reason: 'rule', rules: ['r1'] }))
       .toThrow(new UserError('workerDecides', { tickets: ticketId }))
@@ -982,7 +1001,7 @@ describe('direct decisions', () => {
   it('accepts an inferred candidate only on rules the Policy admits, whoever names them', () => {
     const h = harness({ admitsInferred: rules => rules.includes('enabled') })
     accepted(h)
-    h.engine.receive(trigger('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
     const candidate = h.requests.at(-1)!
     expect(() => h.decide(candidate, { kind: 'accept', title: 'Fix', scope: 'small', reason: 'rule', rules: ['disabled'] })).toThrow(new UserError('notExplicit'))
     expect(h.decide(candidate, { kind: 'accept', title: 'Fix', scope: 'small', reason: 'rule', rules: ['enabled'] })).toMatchObject({ kind: 'accept' })
@@ -1003,7 +1022,7 @@ describe('direct decisions', () => {
   it('keeps a replayed Trigger that started a ticket out of the Eval of the Triggers queued with it', () => {
     const h = harness()
     const decision = accepted(h)
-    h.engine.receive(trigger('2', { actor: guest })); h.engine.reevaluate('2'); h.engine.reevaluate('1'); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.engine.reevaluate('2'); h.engine.reevaluate('1'); h.pump()
     // The member's replayed request lends the guest's message no authority.
     expect(h.engine.candidate('1')).toBeUndefined()
     expect(h.engine.candidate('2')).toMatchObject({ strength: 'inferred', triggers: [{ id: '2' }] })
@@ -1014,7 +1033,7 @@ describe('direct decisions', () => {
   it('starts a ticket from a request accepted beside a replayed one, with its own origin and acknowledgement', () => {
     const h = harness()
     const first = accepted(h)
-    h.tick(1); h.engine.receive(trigger('2')); h.engine.reevaluate('2'); h.engine.reevaluate('1'); h.pump()
+    h.tick(1); h.engine.receive(resumes('2')); h.engine.reevaluate('2'); h.engine.reevaluate('1'); h.pump()
     const second = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Other', scope: 'small', reason: 'routed', acknowledgement: 'On it' })
     expect(second.ticketId).not.toBe(first.ticketId)
     expect(h.repo.tickets.get(second.ticketId!)!.origin).toEqual({ triggerId: '2', triggerIds: ['2'] })
@@ -1079,7 +1098,7 @@ describe('replies', () => {
     // The hold-off notice is not an acknowledgement, so it is filtered out here: this case is about the acknowledgement
     // staying once and a later request for one reusing it.
     expect(h.outbox.filter(message => message.kind === 'acknowledgement').map(message => message.text)).toEqual(['ok'])
-    h.engine.receive(trigger('2', { actor: guest }))
+    h.engine.receive(resumes('2', { actor: guest }))
     expect(h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'Looking' })).toEqual({ id: key('ack', '2'), status: 'pending', reused: false })
     h.engine.receive(trigger('3', { human: false }))
     expect(() => h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '3', text: 'x' })).toThrow(new UserError('ackNotPerson'))
@@ -1124,7 +1143,7 @@ describe('ticket commands', () => {
     h.engine.threadClosed({ source: 'gh', id: 'pr-7' }, 'merged', '2026-09-23T00:00:00Z')
     expect(h.repo.tickets.get(ticketId)!.ended).toMatchObject({ outcome: 'merged' })
     // A person's comment resumes it; its ready report ends it again as its own PR did, though the one it started from is open.
-    h.tick(10); h.engine.receive(trigger('2', { threads: [{ source: 'gh', id: 'pr-5' }] })); h.settle()
+    h.tick(10); h.engine.receive(resumes('2', { threads: [{ source: 'gh', id: 'pr-5' }] })); h.settle()
     expect(h.repo.tickets.get(ticketId)).not.toHaveProperty('ended')
     h.engine.report(ticketId, { state: 'ready', summary: 'Answered' })
     expect(h.repo.tickets.get(ticketId)!.ended).toMatchObject({ outcome: 'merged' })
@@ -1268,7 +1287,7 @@ describe('Evals across Policy versions, revoked Mandates and mixed batches', () 
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'ready', summary: 'Done' }); h.settle()
     h.setPaused(true)
-    h.tick(5); h.engine.receive(trigger('2')); h.pump()
+    h.tick(5); h.engine.receive(resumes('2')); h.pump()
     expect(h.repo.tickets.get(ticketId)!.undelivered).toHaveLength(1)
     h.setVersion('revoked'); h.setPaused(false); h.engine.evaluateDue()
     expect(h.repo.tickets.get(ticketId)).toMatchObject({ undelivered: [], ended: expect.anything() })
@@ -1344,7 +1363,7 @@ describe('gaps', () => {
   it('answers a question once, sends a result only for finished work, and the same result once', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.report(ticketId, { state: 'progress', summary: 'It reads the config.', answers: '2' })
     expect(h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'It reads the config.' })).toMatchObject({ reused: false })
     expect(() => h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Something else.' })).toThrow(new UserError('noAnswer'))
@@ -1445,7 +1464,7 @@ describe('model-surface review', () => {
     h.engine.attach(ticketId, '2')
     expect(h.repo.tickets.get(ticketId)!.ended).toBeDefined()
     // A person's message resumes it, with what waited.
-    h.tick(1); h.engine.receive(trigger('3'))
+    h.tick(1); h.engine.receive(resumes('3'))
     expect(h.repo.tickets.get(ticketId)!.ended).toBeUndefined()
   })
 })
@@ -1457,9 +1476,9 @@ describe('follow-up review: turn ends', () => {
     h.engine.bindThread(ticketId, { source: 'gh', id: 'pr-9' }, true)
     h.engine.report(ticketId, { state: 'ready', summary: 'PR ready' })
     // A person thanks the worker, which reads it in a turn and leaves it; another message comes after that turn.
-    h.tick(1); h.engine.receive(trigger('2')); h.settle(); h.read(ticketId)
+    h.tick(1); h.engine.receive(resumes('2')); h.settle(); h.read(ticketId)
     h.tick(1); h.engine.turnEnded(ticketId, runningAssignment(h.repo.tickets.get(ticketId)!)!.id)
-    h.tick(1); h.engine.receive(trigger('3')); h.settle()
+    h.tick(1); h.engine.receive(resumes('3')); h.settle()
     merge(h)
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['3'])
   })
@@ -1468,7 +1487,7 @@ describe('follow-up review: turn ends', () => {
     const ticketId = accepted(h).ticketId!
     h.engine.bindThread(ticketId, { source: 'gh', id: 'pr-9' }, true)
     h.engine.report(ticketId, { state: 'ready', summary: 'PR ready' })
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'On it' })
     // It answers another question in a progress report while it works on the message.
     h.tick(1); h.engine.report(ticketId, { state: 'progress', summary: 'Answered the other question' })
@@ -1480,7 +1499,7 @@ describe('follow-up review: turn ends', () => {
     const ticketId = accepted(h).ticketId!
     h.engine.bindThread(ticketId, { source: 'gh', id: 'pr-9' }, true)
     h.engine.report(ticketId, { state: 'ready', summary: 'PR ready' })
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: '2', text: 'On it' })
     merge(h)
     h.engine.report(ticketId, { state: 'dropped', summary: 'Nothing more to do' })
@@ -1499,7 +1518,7 @@ describe('follow-up review: turn ends', () => {
   it('gives a live ticket\'s worker again a message it had that a person sent to Eval and the main Session attached back', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.tick(1); h.engine.report(ticketId, { state: 'progress', summary: 'working' })
     h.engine.reevaluate('2'); h.pump()
     h.engine.attach(ticketId, '2')
@@ -1511,7 +1530,7 @@ describe('follow-up review: turn ends and deliveries', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'progress', summary: 'working' })
-    h.tick(1); h.engine.receive(trigger('2'))
+    h.tick(1); h.engine.receive(resumes('2'))
     const ticket = () => h.repo.tickets.get(ticketId)!, assignmentId = runningAssignment(ticket())!.id
     const [inputId] = ticket().undelivered
     // The turn ends while the message is on its way; it reaches the worker after, and a person stops the ticket in that turn.
@@ -1525,7 +1544,7 @@ describe('follow-up review: delivery times', () => {
   it('lets a stop send to Eval a message that came before the worker\'s waiting report but reached the worker after it', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2'))
+    h.tick(1); h.engine.receive(resumes('2'))
     const ticket = () => h.repo.tickets.get(ticketId)!, assignmentId = runningAssignment(ticket())!.id
     const [inputId] = ticket().undelivered
     // The Executor reports the worker waiting while the message is on its way; it reaches the worker after, and a person stops.
@@ -1555,7 +1574,7 @@ describe('what a worker read', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'ready', summary: 'done' })
-    h.tick(1); h.engine.receive(trigger('2'))
+    h.tick(1); h.engine.receive(resumes('2'))
     const assignmentId = h.repo.tickets.get(ticketId)!.assignments.at(-1)!.id
     h.tick(1); h.engine.assignmentStarted(ticketId, assignmentId)
     const [note, message] = h.repo.tickets.get(ticketId)!.undelivered as [string, string]
@@ -1586,7 +1605,7 @@ describe('what a worker read', () => {
     const ticketId = accepted(h).ticketId!
     h.engine.bindThread(ticketId, { source: 'gh', id: 'pr-9' }, true)
     h.engine.report(ticketId, { state: 'ready', summary: 'PR ready' })
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.tick(1); h.engine.turnEnded(ticketId, runningAssignment(h.repo.tickets.get(ticketId)!)!.id)
     h.engine.threadClosed({ source: 'gh', id: 'pr-9' }, 'merged', '2026-09-23T00:00:01Z')
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['2'])
@@ -1608,7 +1627,7 @@ describe('what a worker read', () => {
       const h = harness()
       const ticketId = accepted(h).ticketId!
       h.engine.report(ticketId, { state: 'progress', summary: 'working' })
-      h.tick(1); h.engine.receive(trigger('2')); h.settle(); h.read(ticketId)
+      h.tick(1); h.engine.receive(resumes('2')); h.settle(); h.read(ticketId)
       // The Assignment starts again with a recovery note, in the same Session, which holds the message.
       h.tick(1); h.engine.assignmentInterrupted(ticketId, runningAssignment(h.repo.tickets.get(ticketId)!)!.id); h.settle()
       if (reported) { h.tick(1); h.engine.report(ticketId, { state: 'progress', summary: 'Recovered' }) }
@@ -1621,7 +1640,7 @@ describe('read claims review', () => {
   it('gives a retry\'s Assignment the messages the failed one had delivered but no step of its worker took', () => {
     const h = harness()
     const ticketId = accepted(h).ticketId!
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     const ticket = () => h.repo.tickets.get(ticketId)!
     const inputId = ticket().inputs.find(input => input.kind === 'trigger' && input.triggerId === '2')!.id
     expect(ticket().undelivered).toEqual([])
@@ -1637,11 +1656,11 @@ describe('read claims review: retries', () => {
     const ticket = () => h.repo.tickets.get(ticketId)!
     const inputOf = (triggerId: string) => ticket().inputs.find(input => input.kind === 'trigger' && input.triggerId === triggerId)!.id
     // A follow-up reaches the worker, and the ticket ends before any step took it, which sends it to Eval.
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     h.tick(1); h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect(h.repo.threads.get('chat:t1')!.pending).toEqual(['2'])
     // A person's message resumes the ticket; its worker reports blocked before a step took the message, and a person retries.
-    h.tick(1); h.engine.receive(trigger('3')); h.settle()
+    h.tick(1); h.engine.receive(resumes('3')); h.settle()
     h.tick(1); h.engine.report(ticketId, { state: 'blocked', summary: 'Which page?' })
     h.tick(1); h.engine.retryTicket(ticketId)
     expect(ticket().undelivered).toEqual([inputOf('3')])
@@ -1653,7 +1672,7 @@ describe('read claims review: restarts', () => {
     const ticketId = accepted(h).ticketId!
     const ticket = () => h.repo.tickets.get(ticketId)!
     const inputOf = (triggerId: string) => ticket().inputs.find(input => input.kind === 'trigger' && input.triggerId === triggerId)!.id
-    h.tick(1); h.engine.receive(trigger('2')); h.settle()
+    h.tick(1); h.engine.receive(resumes('2')); h.settle()
     // The host restarts mid-work before a step took the message, which a cancel may have dropped: the new Assignment gets it.
     h.tick(1); h.engine.assignmentInterrupted(ticketId, runningAssignment(ticket())!.id)
     expect(ticket().undelivered[0]).toBe(inputOf('2'))
@@ -1670,7 +1689,7 @@ describe('ignores from the card', () => {
     const h = harness()
     accepted(h)
     // A guest's message sent to Eval is an inferred candidate, which the main Session ignores from its card.
-    h.engine.receive(trigger('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
+    h.engine.receive(resumes('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
     expect(h.requests.at(-1)).toMatchObject({ strength: 'inferred' })
     expect(h.engine.decide('2', { kind: 'ignore', reason: 'Plain chat.' }).reason).toEqual([{ code: 'ignoredFromCard' }, said('Plain chat.')])
     // An assessment's ignore keeps its rule judgments, without the mark.

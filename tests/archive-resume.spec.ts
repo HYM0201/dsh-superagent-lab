@@ -28,7 +28,8 @@ describe('a sweep that archived an ended Ticket\'s directory', () => {
       renameSync(workspace, join(dirname(workspace), ARCHIVE_DIRECTORY, basename(workspace)))
       expect(existsSync(workspace)).toBe(false)
 
-      h.runtime.receive(feishu('2', '还要再改一下', { root_id: 'om_1', mentions: [], sender_id: 'ou_guest' }))
+      // A person carrying on with the work that just ended is what resumes it now.
+      h.runtime.receive(feishu('2', '继续', { root_id: 'om_1', mentions: [], sender_id: 'ou_guest' }))
       await h.runtime.idle()
 
       const stored = h.runtime.store.tickets.get(ticket.id)!

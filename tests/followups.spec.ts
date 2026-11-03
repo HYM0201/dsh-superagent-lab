@@ -195,7 +195,7 @@ it('tells the main Session of a follow-up to an ended ticket once the ticket res
   // While processing is paused the message waits for the ticket, which has not resumed: the main Session hears nothing yet.
   await h.runtime.settings.pause(true, 'panel')
   h.deliveries.mockClear()
-  const message = followup('2', '再改一下标题')
+  const message = followup('2', '继续')
   h.runtime.receive(message); await h.runtime.idle()
   expect(notices(h)).toEqual([])
   await h.runtime.settings.pause(false, 'panel')

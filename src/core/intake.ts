@@ -37,10 +37,13 @@ export class Intake extends EnginePart {
       thread.correlated = [...new Set([...thread.correlated, ...keys.filter(other => other !== thread.key)])]
       for (const ticketId of thread.subscriptions) {
         const ticket = this.repo.tickets.get(ticketId)
-        // Only a person's message on a non-context thread resumes an ended ticket; bots and CI do not (the Executor re-reads
-        // threads when it resumes), and a human-stopped ticket receives nothing because its Mandate was withdrawn.
         const followed = !!thread.context?.includes(ticketId)
-        const resumes = trigger.human && ticket?.ended?.by !== 'human' && !followed
+        // An ended ticket resumes only when the person asks it to. Every human message used to resume it, so a message
+        // about something else landed on the work that had just finished: measured on this host, "create ok2.txt" was
+        // handed to a Ticket that ended the day before, no new Ticket was created, and what got written came from that
+        // old mandate. The wording must start the message, because a request that only mentions carrying on, such as
+        // "keep researching this topic", is new work and belongs to a new Ticket.
+        const resumes = trigger.human && ticket?.ended?.by !== 'human' && !followed && RESUMES.test(trigger.text ?? '')
         if (!ticket || (!liveTicket(ticket) && !resumes)) continue
         reached.set(ticketId, { ticket, context: followed && (reached.get(ticketId)?.context ?? true) })
       }
@@ -88,3 +91,11 @@ export class Intake extends EnginePart {
  */
 export const HOLD_OFF = '[dsh-superagent] This message is being assessed for a Ticket. Do not act on it yet: the work belongs to '
   + "the Ticket's worker, whose acknowledgement and result arrive here on their own."
+
+/**
+ * The opening a person writes to carry on with the Ticket that just finished, matched at the start only.
+ *
+ * It is the whole difference between "continue" and a new request that happens to mention carrying on, so the match is
+ * anchored and short: "keep researching this topic" is new work and must not land on the Ticket that ended before it.
+ */
+const RESUMES = /^(继续|接着|继续做|接着做|继续改|接着改|continue|carry on)(?:$|[\s,，.。:：])/i

@@ -432,7 +432,7 @@ it('tells the main Session when a Ticket lets waiting messages go, which is the 
   await h.runTool(sessionId, 'orchestrator_report', { state: 'dropped', summary: '放这里' })
   await h.runtime.idle()
   const before = notices().length
-  h.runtime.receive(feishu('2', '还要再改一下', { root_id: 'om_1', mentions: [], sender_id: 'ou_guest' }))
+  h.runtime.receive(feishu('2', '继续', { root_id: 'om_1', mentions: [], sender_id: 'ou_guest' }))
   await h.runtime.idle()
   const refused = notices().slice(before).filter(notice => 'ticket_refused' in notice)
   expect(refused).toHaveLength(1)

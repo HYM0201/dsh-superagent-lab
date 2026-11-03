@@ -400,7 +400,7 @@ it('ends a ticket on ready when no PR is bound', async () => {
   await expect(runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'late' })).rejects.toThrow('Ticket ended')
 })
 
-it('stops a ticket on a person\'s instruction for good, and resumes an ended one on any person\'s message on its thread', async () => {
+it('stops a ticket on a person\'s instruction for good, and resumes an ended one when a person asks it to carry on', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   const request = feishu('5', '@bot 停下，不用修了', { root_id: 'om_1' })
   await receive(request)
@@ -421,7 +421,8 @@ it('stops a ticket on a person\'s instruction for good, and resumes an ended one
   const other = await acceptedTicket(feishu('20', '@bot 修另一个'))
   await runTool(other.sessionId, 'orchestrator_report', { state: 'dropped', summary: 'not reproduced' })
   expect(runtime.store.tickets.get(other.ticket.id)!.ended).toBeDefined()
-  await receive(feishu('21', '我这边还能复现', { mentions: [], root_id: 'om_20', sender_id: 'ou_guest' }))
+  // A Ticket that ended by itself resumes when a person asks it to carry on; any other message is new work.
+  await receive(feishu('21', '继续', { mentions: [], root_id: 'om_20', sender_id: 'ou_guest' }))
   await runtime.pump()
   const resumed = runtime.store.tickets.get(other.ticket.id)!
   expect(resumed.ended).toBeUndefined()
@@ -1271,7 +1272,9 @@ it('resumes the ended ticket that finished last on one thread from one message, 
   // The older ticket holds no Subscription to this Thread any more, so the message reaches only the newer one.
   expect(runtime.store.threads.get(thread)!.subscriptions).toEqual([second.ticket.id])
   const before = runtime.store.tickets.get(second.ticket.id)!.assignments.length
-  await receive(feishu('32', '还有问题', { mentions: [], root_id: 'om_1', sender_id: 'ou_guest' }))
+  // A person carrying on with the work that just ended is what resumes it now, so this case says so explicitly; a plain
+  // message about something else no longer reaches an ended Ticket at all.
+  await receive(feishu('32', '继续', { mentions: [], root_id: 'om_1', sender_id: 'ou_guest' }))
   // Asserted on what the resume did, not on a race with the worker: a resumed ticket gets one more Assignment.
   await vi.waitFor(() => expect(runtime.store.tickets.get(second.ticket.id)!.assignments.length).toBe(before + 1), { timeout: 3000 })
   // The older one took nothing: no new Assignment, and it is still the ended ticket it was.
