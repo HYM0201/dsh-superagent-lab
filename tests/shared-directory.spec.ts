@@ -51,7 +51,9 @@ it('resolves byte for byte the path it did before this setting existed', () => {
   const before = (settings: ReturnType<typeof SettingsSchema.parse>, name: string): string =>
     join(settings.executor.directory || join(stateDir, 'work'), name)
   const fresh = SettingsSchema.parse({})
-  const configured = SettingsSchema.parse({ executor: { directory: 'H:\\dsh-workspace\\_superagent-tickets' } })
+  // The form each platform writes: a Windows literal would make this case fail on POSIX for the wrong reason.
+  const configuredPath = join(place('dsh-workspace'), '_superagent-tickets')
+  const configured = SettingsSchema.parse({ executor: { directory: configuredPath } })
   for (const settings of [fresh, configured]) {
     for (const name of ['fix-login', 'a', 'study-inventory-947fa06a1791']) {
       expect(ticketDirectory(settings, stateDir, name)).toBe(before(settings, name))

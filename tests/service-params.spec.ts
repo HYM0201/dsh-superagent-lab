@@ -6,7 +6,7 @@
  * asserting the behavior `status.ps1` already covers in `service-windows.spec.ts`.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -24,8 +24,8 @@ let dir: string
 // A .cmd cannot carry a non-ASCII path, and TEMP on this host holds one, so the scratch directory is ASCII.
 beforeEach(() => { dir = mkdtempSync(join(asciiTemp(), 'service-params-')) })
 afterEach(() => {
-    // A just-terminated PowerShell process releases its handle a moment later on Windows.
-    removeTree(dir)
+  // A just-terminated PowerShell process releases its handle a moment later on Windows.
+  removeTree(dir)
 })
 
 /**

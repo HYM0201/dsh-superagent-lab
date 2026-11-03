@@ -309,6 +309,20 @@ describe('resume and stop', () => {
     // The message still reaches Eval as a follow-up, but no reopen Decision is needed or possible.
     expect(h.repo.decisions.byThread('chat:t1').filter(decision => decision.kind !== 'ignore')).toHaveLength(decisions)
   })
+  it('stops resuming a ticket that has taken as many assignments as one piece of work needs', async () => {
+    // A conversation grows one Ticket forever: measured on this host, twenty-two Assignments on a single Ticket, every
+    // one of them a person's later message. Past the limit the message has to start the work it actually asks for.
+    const h = harness()
+    const ticketId = await ended(h, 'executor')
+    const stored = h.repo.tickets.get(ticketId)!
+    const template = stored.assignments[0]!
+    h.repo.tickets.save({ ...stored, assignments: Array.from({ length: 10 }, (_, index) => ({ ...template, id: `spent-${index}` })) })
+    h.engine.receive(trigger('2', { actor: guest }))
+    const after = h.repo.tickets.get(ticketId)!
+    expect(after.assignments).toHaveLength(10)
+    // The launch it already had, and no second one: the Ticket let the message go instead of taking it.
+    expect(h.executor.start).toHaveBeenCalledTimes(1)
+  })
   it('resumes an ended ticket an earlier version left with a person\'s message waiting, on the next pass', async () => {
     const h = harness()
     const ticketId = await ended(h, 'executor')

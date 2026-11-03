@@ -102,5 +102,13 @@ it('names the window it scanned, so an empty sweep is not mistaken for a finishe
   } finally {
     console.log = original
   }
-  expect(printed.some(line => line.startsWith('window='))).toBe(true)
+  // The window named has to be the one this run scanned, or the line reassures without informing: `days: 3` must print
+  // `3 day(s)` with a cutoff three days back, not merely some line beginning `window=`.
+  const window = printed.find(line => line.startsWith('window='))!
+  expect(window).toContain('window=3 day(s)')
+  const cutoff = new Date(window.slice(window.lastIndexOf('before ') + 'before '.length))
+  expect(Number.isNaN(cutoff.getTime())).toBe(false)
+  const age = Date.now() - cutoff.getTime(), three = 3 * 24 * 60 * 60_000
+  expect(age).toBeGreaterThan(three - 60_000)
+  expect(age).toBeLessThan(three + 60_000)
 })

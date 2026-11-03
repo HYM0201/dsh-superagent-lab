@@ -223,6 +223,12 @@ export interface Assignment {
   endedAt?: string
   endedReason?: string
   report?: { state: ReportState; summary: string; at: string }
+  /**
+   * The model this Assignment's worker runs on, and whether the route for the Ticket's kind chose it or every candidate
+   * was unreachable and the main model took over. Without this a person cannot tell a configured choice from a
+   * fallback: measured on this host, every worker ran on the main model and no record said whether that was intended.
+   */
+  model?: { provider: string; model: string; source: 'route' | 'main' }
   /** When Inputs last reached the worker; one at or after `report.at` means the worker has been busy with Inputs since that report. */
   deliveredAt?: string
   /**

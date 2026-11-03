@@ -58,6 +58,12 @@ function Assignments({ ticket }: { ticket: TicketPageView }) {
         <div className="dt-row-meta">
           <Tag tone={item.state === 'running' ? 'info' : 'neutral'}>{valueLabel(t, 'assignment', item.state)}</Tag>
           {item.report && <Tag tone="neutral">{report(item.report.state)}</Tag>}
+          {/* The model, so "why did this take so long" and "did the route apply" both have an answer in the list itself.
+              A fallback is shown as such: a configured route and an unreachable one look identical otherwise. */}
+          {item.model && <Tag tone={item.model.source === 'main' ? 'warning' : 'neutral'}>
+            {item.model.source === 'main' ? t('assignmentModelFallback', { model: item.model.model })
+              : t('assignmentModel', { model: item.model.model })}
+          </Tag>}
           {/* A pending Assignment has no start time, so it shows only its state. */}
           {item.startedAt && <span>{t('assignmentSpan', { from: when(item.startedAt, t('lang')), to: when(item.endedAt,
             t('lang')) || t('now') })}</span>}

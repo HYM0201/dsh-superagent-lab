@@ -19,6 +19,12 @@ export const automatic = (input: TicketInput | undefined): boolean => input?.kin
 const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: string): boolean => input.readAt === undefined
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
+/**
+ * How many Assignments one Ticket may accumulate before a person's later message starts new work instead of resuming
+ * it. Chosen for a single piece of work that takes several rounds of review; a Ticket past it is a conversation, and a
+ * conversation belongs to Eval, where a new request becomes a new Ticket.
+ */
+const MAX_ASSIGNMENTS = 10
 
 /**
  * Manages each ticket's lifecycle: creates the ticket for an accept decision with its Mandate, Subscriptions, and first
@@ -255,6 +261,12 @@ export class Tickets extends EnginePart {
     const policy = this.policy()
     if (policy.paused) return
     if (!policy.revalidate(ticket.mandate)) { this.refuse(ticket); return }
+    // A Ticket that has been launched more times than any single piece of work needs is no longer one piece of work: a
+    // person keeps talking, and each message resumes it again. Measured on this host, one Ticket reached twenty-two
+    // Assignments, all of them a person's later messages, and each one grew that Ticket instead of starting the work
+    // the message actually asked for. Past the limit the Ticket lets the messages go, and Eval decides them afresh —
+    // which is what a new request wanted in the first place.
+    if (ticket.assignments.length >= MAX_ASSIGNMENTS) { this.refuse(ticket); return }
     // Only a human's message resumes an ended ticket; bot/CI triggers wait alongside inputs from before the ticket ended.
     const first = ticket.undelivered.map(id => ticket.inputs.find(input => input.id === id)).find(input => input?.kind === 'trigger' && input.human)
     if (first?.kind !== 'trigger') return

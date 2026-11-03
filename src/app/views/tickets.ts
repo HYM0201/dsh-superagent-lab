@@ -90,6 +90,8 @@ export function ticketDetail(host: ViewHost, id: string) {
     assignmentHistory: ticket.assignments.slice(-ASSIGNMENT_HISTORY).reverse().map(assignment => ({ id: assignment.id,
       state: assignment.state, ...assignment.startedAt ? { startedAt: assignment.startedAt } : {},
       ...assignment.endedAt ? { endedAt: assignment.endedAt } : {},
+    // The model, so a person can tell a configured choice from a fallback without reading the Session log.
+    ...assignment.model ? { model: assignment.model } : {},
       ...assignment.report ? { report: { state: assignment.report.state,
         summary: preview(assignment.report.summary, SUMMARY_LENGTH) } } : {} })),
     inputs: ticket.inputs.slice().reverse().map(input),

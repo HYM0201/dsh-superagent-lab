@@ -1,11 +1,10 @@
-import { removeTree } from './fixtures/remove.ts'
 /**
  * The `dsh` Source: a DSH Session as a Thread whose human messages may originate work.
  *
  * These cover the whole path a person's message takes — the Trigger it becomes, the Gate's decision on it, the Ticket
  * it opens, and the reply written back — because that path is what makes a deployment runnable without GitHub.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
@@ -19,6 +18,7 @@ import { sessionMessages } from '../src/sources/dsh-read.ts'
 import { sendDsh } from '../src/sources/dsh-channel.ts'
 import { sourceContextOf } from '../src/app/source-context.ts'
 import { asciiTemp } from './fixtures/program.ts'
+import { removeTree } from './fixtures/remove.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 
 /** Every Store this spec opened, closed before the scratch directory is removed so no handle keeps it alive. */
@@ -36,6 +36,15 @@ const said = (id: string, text: string, from: SessionMessage['from'] = 'user', s
   ({ id, from, at: String(Date.parse('2026-09-09T00:00:00Z') + seq * 1000), text, seq })
 
 describe('a Session message as a Trigger', () => {
+  it('names one Session as its Thread, one actor as its sender, and its own message id as its key', () => {
+    const trigger = sessionTrigger(said('m1', '把 README 的安装步骤补全'), 'session-1')!
+    expect(trigger).toMatchObject({ id: messageTriggerId('session-1', 'm1'), source: SOURCE, actor: { source: SOURCE, id: LOCAL_USER },
+      human: true, addressed: 'direct', text: '把 README 的安装步骤补全' })
+    // `threads` says which Thread the Trigger belongs to; `channel.address` is where a reply to it is written. Neither is
+    // covered anywhere else: measured by breaking both here, the whole suite stayed green.
+    expect(trigger.threads).toEqual([sessionThread('session-1')])
+    expect(trigger.channel).toMatchObject({ source: SOURCE, thread: `dsh:session-1`, address: { sessionId: 'session-1', messageId: 'm1' } })
+  })
   it('gives a message the agent wrote no Trigger, so the agent never answers itself', () => {
     expect(sessionTrigger(said('m2', '已补全。', 'assistant'), 'session-1')).toBeUndefined()
   })

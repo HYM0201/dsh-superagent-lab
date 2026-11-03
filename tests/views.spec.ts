@@ -222,6 +222,26 @@ it('words each settings save by what it changed from the one before, and nothing
   expect(changes(revision + 1)).toBeNull()
 })
 
+it('says a save changed the shared directory and the model routes, instead of rendering as no change at all', () => {
+  // Both settings had controls in the panel while the history compared neither, so flipping them produced an empty change
+  // list, which the panel draws as "no changes". A save that moves every Ticket into one directory would then read as a
+  // save that did nothing.
+  const host = views()
+  const first = store.settings()
+  store.saveSettings({ ...first, executor: { ...first.executor, shareDirectory: false } })
+  const base = store.settings()
+  store.saveSettings({ ...base, executor: { ...base.executor, shareDirectory: true,
+    route: { ...base.executor.route, code: [{ provider: 'p', model: 'kimi' }] } } })
+  const changes = policyHistory(store, host.sources, 'v').items.find(item => item.revision === store.get(KV.settings.revision))!.changes
+  expect(changes).toEqual([
+    { code: 'shareDirectory', from: false, to: true },
+    { code: 'modelRoute', items: ['code'] }])
+  // A save that touches neither says nothing about them, so the entry stays a real diff rather than a list of everything.
+  store.saveSettings({ ...store.settings(), executor: { ...store.settings().executor, prepare: 'npm ci' } })
+  expect(policyHistory(store, host.sources, 'v').items.find(item => item.revision === store.get(KV.settings.revision))!.changes)
+    .toEqual([{ code: 'prepareCommand' }])
+})
+
 it('names a listed bot as the Policy lists it, and gives a bot\'s Mandate a basis fact of its own', () => {
   store.saveSettings(SettingsSchema.parse({ policy: { sources: { feishu: { allowed: [], bots: [{ id: 'cli_review', name: '评审机器人' }] } } } }))
   const sources = new SourceRegistry(() => store.settings())

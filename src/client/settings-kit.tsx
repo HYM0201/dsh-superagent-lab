@@ -129,7 +129,8 @@ function changeText(t: T, change: HistoryChange, sources: SourceView[]): string 
     ? t(value ? 'yes' : 'no')
     : change.code === 'mode' ? valueLabel(t, 'mode', String(value)) : String(value)
   return t(`change.${change.code}`,
-    { items: (change.items ?? []).map(item => source?.labels[item] ?? item).join(t('listSeparator')),
+    { items: (change.items ?? []).map(item => change.code === 'modelRoute' ? valueLabel(t, 'route', item)
+      : source?.labels[item] ?? item).join(t('listSeparator')),
     from: shown(change.from), to: shown(change.to), name: change.name ?? '', source: source ? localized(t, source.title)
       : change.source ?? '',
     field: field ? localized(t, field.label) : change.field ?? '' })

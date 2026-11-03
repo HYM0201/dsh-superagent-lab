@@ -2,8 +2,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { mkdir, rmdir, stat } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdir, rename, rmdir, stat } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { key, latestAssignment, latestReport, liveTicket, runningAssignment, threadKey, waitsForPerson } from '../core/index.ts'
 import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
   from '../core/index.ts'
@@ -34,6 +34,25 @@ const PREPARE_TIMEOUT_MS = 10 * 60_000
 const TRANSIENT_TRIES = 3, TRANSIENT_BACKOFF_MS = 15_000
 /** How long a worker's background work may run on after its turn ended before it is stopped and the worker reported waiting. */
 const BACKGROUND_LIMIT_MS = 30 * 60_000
+/** The directory an archive sweep moves finished Ticket directories into, one level under their root. */
+export const ARCHIVE_DIRECTORY = '_archive'
+
+/**
+ * Moves `workspace` back out of the archive beside it, when a sweep took it while its Ticket was ended.
+ *
+ * The sweep reads the database once and moves what it finds; a Ticket it archived can still resume, and a worker
+ * launched into the missing directory would work beside its own files. Only the archive's own layout is consulted, so
+ * a directory that was never archived is left alone, and a deployment that shares one directory — where every Ticket
+ * records the root itself — has nothing under `_archive` named after it.
+ * @param workspace - the Ticket's directory, as its `execution.directory` records it.
+ */
+export async function restoreArchived(workspace: string): Promise<void> {
+  if (!workspace) return
+  const archived = join(dirname(workspace), ARCHIVE_DIRECTORY, basename(workspace))
+  if (!await stat(archived).then(() => true, () => false)) return
+  await mkdir(dirname(workspace), { recursive: true })
+  await rename(archived, workspace)
+}
 /** How long a host stop waits for the workers' background work to stop. */
 const SHUTDOWN_STOP_MS = 10_000
 /** How long a worker that goes on after a passing failure waits for a worker slot, or for processing to resume, between looks. */
@@ -278,7 +297,33 @@ export class DshExecutor implements Executor {
    */
   private async prepareOnce(directory: string, work: () => Promise<void>): Promise<boolean> {
     return this.preparations.once(directory, work)
-  }  private async prepareDirectory(ticket: Ticket): Promise<void> {
+  }
+  /**
+   * Moves a Ticket's directory back out of `_archive` when a sweep took it while the Ticket was ended.
+   *
+   * Archiving reads the database once and moves what it finds there. A Ticket that ended and was archived is still
+   * able to resume — that is the design — and a worker launched into a missing directory would work beside its own
+   * files rather than in them. Only the archive's own layout is consulted, so a directory that was never archived is
+   * untouched; a deployment that shares one directory has nothing under `_archive` named after it and is unaffected.
+   */
+  private async restoreArchived(workspace: string): Promise<void> { await restoreArchived(workspace) }
+  /**
+   * Stores the model this Assignment's worker runs on, so the choice can be read back afterwards.
+   *
+   * The Ticket is re-read inside the transaction because the launch holds a snapshot taken before the route was
+   * resolved, and a concurrent report may have moved the Assignment on meanwhile; an Assignment no longer in the
+   * Ticket is left alone rather than resurrected.
+   */
+  private recordModel(ticketId: string, assignmentId: string, choice: RouteChoice): void {
+    this.host.store.atomic(() => {
+      const ticket = this.host.store.tickets.get(ticketId)
+      const assignment = ticket?.assignments.find(item => item.id === assignmentId)
+      if (!ticket || !assignment) return
+      assignment.model = { provider: choice.model.provider, model: choice.model.model, source: choice.source }
+      this.host.store.tickets.save(ticket)
+    })
+  }
+  private async prepareDirectory(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory ?? ''
     await mkdir(dirname(directory), { recursive: true })
     const command = this.host.store.settings().executor.prepare.trim()
@@ -506,6 +551,7 @@ export class DshExecutor implements Executor {
     // directory missing and both run the command, and the second one fails a Ticket that would have succeeded had it
     // waited. Under a shared root that is the common case rather than a rare one, because every Ticket names the same
     // directory. `prepareOnce` reports whether this call did the work or joined one already doing it.
+    await this.restoreArchived(workspace)
     await this.prepareOnce(workspace, async () => {
       if (await stat(workspace).then(() => true, () => false)) return
       await this.prepareDirectory(ticket)
@@ -517,6 +563,8 @@ export class DshExecutor implements Executor {
     // is where the Ticket is in hand; a candidate that cannot be reached falls back to the main model instead of failing,
     // and the fallback is recorded on the ticket so a person can tell it apart from a configured choice.
     const route = await this.workerModel(ticket)
+    // Recorded before the Session exists, so a launch that fails later still tells a person which model it was aiming at.
+    this.recordModel(ticket.id, assignment.id, route)
     const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker', route.model)
     if (!current()) return
     // The background work of the Assignment this one replaces stops first, so its end does not clear this one's message.

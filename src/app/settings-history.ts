@@ -1,5 +1,6 @@
 /** Computes structured settings diffs across saved revisions for display in the management panel. */
 import type { FieldSpec } from '../sources/kind.ts'
+import type { Route } from '../policy.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { KV } from '../kv.ts'
 import type { Store, SettingsVersion } from './store.ts'
@@ -9,7 +10,7 @@ type SourceSettings = SettingsVersion['settings']['sources'][string]
 export type SettingsChangeCode = 'ruleAdded' | 'ruleRenamed' | 'ruleInstruction' | 'ruleEnabled' | 'ruleDisabled' | 'ruleRemoved'
   | 'sourceEnabled' | 'sourceDisabled' | 'sourceField' | 'sourceRowsAdded' | 'sourceRowsRemoved' | 'sourceRowsChanged' | 'sourceAdmission'
   | 'mode' | 'timeout' | 'evalModel' | 'executorModel' | 'maxWorkers' | 'paused' | 'resumed' | 'executionDirectory' | 'prepareCommand'
-  | 'blockedCommands'
+  | 'blockedCommands' | 'shareDirectory' | 'modelRoute'
 /** A single settings diff entry rendered by the panel using `change.<code>` and field labels from the Source listing. */
 export interface SettingsChange {
   code: SettingsChangeCode; items?: string[]; from?: string | number | boolean; to?: string | number | boolean; name?: string; source?: string
@@ -70,6 +71,15 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   if (before.paused !== after.paused) changes.push({ code: after.paused ? 'paused' : 'resumed' })
   if (before.executor.directory !== after.executor.directory) changes.push({ code: 'executionDirectory', from: before.executor.directory, to: after.executor.directory })
   if (before.executor.prepare !== after.executor.prepare) changes.push({ code: 'prepareCommand' })
+  // Two settings a save can change without the history saying so, which is worse than a vague entry: the panel renders an
+  // empty list as "no changes", so flipping a deployment between one directory per Ticket and one shared directory, or
+  // repointing a kind at another model family, looked like a save that changed nothing.
+  if (before.executor.shareDirectory !== after.executor.shareDirectory) {
+    changes.push({ code: 'shareDirectory', from: before.executor.shareDirectory, to: after.executor.shareDirectory })
+  }
+  const routed = (Object.keys(after.executor.route) as (keyof Route)[])
+    .filter(kind => !same(before.executor.route[kind], after.executor.route[kind]))
+  if (routed.length) changes.push({ code: 'modelRoute', items: routed })
   if (!same(before.executor.blockedCommands, after.executor.blockedCommands)) changes.push({ code: 'blockedCommands', from: before.executor.blockedCommands.join(' '), to: after.executor.blockedCommands.join(' ') })
   for (const id of new Set([...Object.keys(before.sources), ...Object.keys(after.sources)])) changes.push(...sourceChanges(id, before.sources[id], after.sources[id], sources))
   return changes

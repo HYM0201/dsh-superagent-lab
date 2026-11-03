@@ -273,9 +273,17 @@ it('turns the shared directory on from the Execution settings, and says what it 
   const row = all('.dt-switch-row').find(candidate => candidate.textContent?.includes(zh.shareDirectory))
   expect(row).toBeDefined()
   // The cost is reachable where the decision is made: hovering the info tip names what sharing gives up.
-  const tip = row!.querySelector('.dt-info-tip, [aria-label]') as HTMLElement
+  // The tip is addressed by its own class rather than as "the first element carrying an aria-label": the switch carries
+  // one too, so that form would silently hit the switch if the two ever swapped places, and the failure would read as a
+  // broken assertion rather than a misplaced hover.
+  const tip = row!.querySelector('.dt-info') as HTMLElement
+  expect(tip).toBeDefined()
   await act(async () => { tip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(zh.shareDirectoryHint.slice(0, 20))
+  // Both costs, not merely the opening: the point of the hint is that the losses are stated where the switch is, and a
+  // hint truncated to its first sentence still passes a prefix check.
+  const shown = document.querySelector('[role="tooltip"]')?.textContent ?? ''
+  expect(shown).toContain('不再隔离')
+  expect(shown).toContain('prepare')
   await act(async () => { tip.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })) })
   const control = row!.querySelector('[role="switch"]') as HTMLElement
   expect(control.getAttribute('aria-checked')).toBe('false')
