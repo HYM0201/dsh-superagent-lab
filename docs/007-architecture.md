@@ -142,7 +142,7 @@ Trigger and Thread `meta` belong to the Source. The core does not interpret them
 - `revalidate(mandate)` checks whether an existing Mandate still holds.
 - `admitsInferred(rules)` permits proactive acceptance only in auto mode with enabled matching rules.
 
-`assessmentOutcome(assessment, settings, strength)` converts the model's assessment to an Engine outcome. It requires a judgement for every enabled rule, settled direction, a matching rule and evidence of intent. Outside auto mode, an inferred accept becomes a “would accept” record.
+`assessmentOutcome(assessment, settings, strength)` converts the model's assessment to an Engine outcome. It requires a judgement for every enabled rule, settled direction, a matching rule and evidence of intent. Outside auto mode, an inferred accept becomes a 鈥渨ould accept鈥?record.
 
 `policyEffects(tickets, old, now, scope)` identifies which open Tickets a change affects and how. `Engine.policyChanged` notifies only those Tickets. `policyVersion` hashes rules, accept mode and the Sources' Policy parts, including bot lists.
 
@@ -359,7 +359,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/infra/prepare.ts` | `prepareArgv` runs a configured `executor.prepare` command: `sh -c` on POSIX and PowerShell (`pwsh`, else `powershell`) with `-Command` on Windows, unless `executor.shell` names one. A command written for the other platform is not translated. `powershellOnPath` names a missing PowerShell instead of failing with ENOENT |
 | `src/infra/environment.ts` | The agent's process environment: command shims, the git configuration and credential helper, `runAsWorker`, and the checks of the environment and of a Ticket's directory |
 | `src/infra/absolute-path.ts` | One rule for "a path that names a fixed place", shared by the deployment's `stateDir` and the executor's ticket directory: a drive or UNC root on Windows, a leading slash elsewhere. Written as a function of the platform so a test asserts both branches on one machine, and offered as a regex too because one consumer's schema takes one |
-| `src/executor/prepare-once.ts` | `Preparations.once`: one preparation per directory, so two launches naming the same path join instead of both running the command. Tested directly rather than through the executor, because what can go wrong is the map — a cached failure, a leak, a joining caller that silently succeeds |
+| `src/executor/prepare-once.ts` | `Preparations.once`: one preparation per directory, so two launches naming the same path join instead of both running the command. Tested directly rather than through the executor, because what can go wrong is the map 鈥?a cached failure, a leak, a joining caller that silently succeeds |
 | `src/app/eval-notice.ts` | The line a Session gets when an Eval could not judge the message it queued: an expired Eval records `unavailable` and queues nothing, so the request would vanish with no trace unless the Trigger's own Channel is told |
 | `src/app/model-route.ts` | `chooseWorkerModel`: the model a Ticket's worker runs on, chosen from the kind its accept recorded by trying each configured candidate in order and falling back to the main model when none is reachable, because a route names preferences while the channels a deployment reaches change underneath it |
 | `src/infra/log-file.ts` | `FileLog`, where a deployment records its own warnings and failures: the desktop host's output is not reachable, so a raised failure left no file anywhere to read; info stays out of the file so a per-tick line cannot bury the one worth reading |
@@ -454,7 +454,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/cards.spec.ts` | The rules the built-in text must state, file by file |
 | `tests/model-surface.spec.ts` | Everything models read: tools, prompts, skills and inputs, checked against the tool schemas, the execution environment and the glossary, within a size budget per role |
 | `tests/deployment.spec.ts`, `tests/environment.spec.ts`, `tests/index.spec.ts` | The plugin configuration and setup, the agent's process environment, the plugin entry |
-| `tests/absolute-path.spec.ts`, `tests/archive-tickets.spec.ts`, `tests/archive-restore.spec.ts`, `tests/verify-routing.spec.ts`, `tests/shared-directory.spec.ts`, `tests/remove-tree.spec.ts`, `tests/prepare-once.spec.ts`, `tests/eval-notice.spec.ts`, `tests/executor-directory.spec.ts`, `tests/assignment-model.spec.ts` | That a person hears about an Eval that gave up, that the ticket directory root accepts the absolute form each platform writes instead of only a leading `/`, that a Ticket archived while it was ended gets its directory back when it resumes, and that an Assignment records the model it ran on |
+| `tests/absolute-path.spec.ts`, `tests/archive-tickets.spec.ts`, `tests/archive-restore.spec.ts`, `tests/archive-resume.spec.ts`, `tests/verify-routing.spec.ts`, `tests/shared-directory.spec.ts`, `tests/remove-tree.spec.ts`, `tests/prepare-once.spec.ts`, `tests/eval-notice.spec.ts`, `tests/executor-directory.spec.ts`, `tests/assignment-model.spec.ts` | That a person hears about an Eval that gave up, that the ticket directory root accepts the absolute form each platform writes instead of only a leading `/`, that a Ticket archived while it was ended gets its directory back when it resumes, and that a real relaunch does the same before its worker starts, and that an Assignment records the model it ran on |
 | `tests/model-route.spec.ts` | The candidate order, a provider that throws counting as unusable rather than as a failed Ticket, a Ticket with no kind behaving as `ops`, and the fallback to the main model being recorded so it reads as one |
 | `tests/log-file.spec.ts` | The file log: what it keeps and what it refuses to write, the printf the plugin already uses, whole lines in order under concurrent writes, reopening a file a person deleted, and a write that cannot land not becoming a second failure |
 | `tests/process.spec.ts`, `tests/prepare.spec.ts` | The platform process adaptation, and the interpreter a `prepare` command runs under |
@@ -533,7 +533,7 @@ The main Session has 14 application tools:
 | Communicate and unsubscribe | `orchestrator_reply`, `orchestrator_thread_unsubscribe` |
 | Configure | `orchestrator_settings_save`, `orchestrator_policy_sync`, `orchestrator_prompts_save` |
 
-`orchestrator_route` accepts 1–20 decisions in order. Each accept, attach, stop or ignore runs as a separate Engine command. It also permits ignoring an inferred candidate directly from its card. `orchestrator_ticket_note` sends a fact as context, not authority.
+`orchestrator_route` accepts 1鈥?0 decisions in order. Each accept, attach, stop or ignore runs as a separate Engine command. It also permits ignoring an inferred candidate directly from its card. `orchestrator_ticket_note` sends a fact as context, not authority.
 
 Settings saves select `policy`, `eval`, `executor`, `pause`, or `source`; the last also names its Source id. A prompt save with `preview: true` composes text without saving.
 
@@ -595,7 +595,7 @@ Ticket cards use the closed `TICKET_STATES` set from `src/app/cards.ts`: an open
 | `settings`, `settings/<block>` | Revisions and summaries, or a complete block ready to save |
 | `prompts`, `prompts/<revision>`, `prompts/current`, `prompts/defaults`, `prompt-preview/<id>` | Prompt configurations and composed text |
 | `models`, `models/<provider>` | Available models |
-| `feishu/<trigger id>/…`, `github/…` | Original Source records, described in the Source skills |
+| `feishu/<trigger id>/鈥, `github/鈥 | Original Source records, described in the Source skills |
 
 Ticket Threads are marked `context` for context-only follows and `bound` for Source bindings. Assignment pages are newest first and include report previews. Continue lists with `next_offset`. `/input/<id>` accepts an Input's name or id. `settings` includes small blocks in full and summarizes Policy and Source blocks.
 

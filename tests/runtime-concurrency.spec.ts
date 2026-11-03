@@ -15,6 +15,7 @@ const isPrepare = (spec: { argv: readonly string[] }): boolean => isPrepareArgv(
 const preparesFor = (h: Host): number => h.subprocess.spawn.mock.calls.filter(([spec]) => isPrepare(spec)).length
 import { deferred, waitUntil } from './fixtures/async.ts'
 import { CHAT, MEMBER, feishu, startRuntime, type Host } from './fixtures/host.ts'
+import { place } from './fixtures/platform.ts'
 
 let h: Host
 beforeEach(async () => { h = await startRuntime() })
@@ -920,10 +921,8 @@ describe('the Executor\'s parts', () => {
     expect(mandateInstructions({ strength: 'explicit' })).toBe('')
     // The setting has to reach the Ticket through `ticketExecution`, not only through the helper it calls: a test of the
     // helper alone stays green when this function is changed back to naming a directory per Ticket, which review found.
-      // Each platform writes its own absolute form, and the schema refuses the other, so the fixture follows the host.
-      const place = (name: string): string => process.platform === 'win32' ? `H:\\` + name : `/` + name
-      const shared = SettingsSchema.parse({ executor: { directory: place('shared'), shareDirectory: true } })
-      const own = SettingsSchema.parse({ executor: { directory: place('own') } })
+    const shared = SettingsSchema.parse({ executor: { directory: place('shared'), shareDirectory: true } })
+    const own = SettingsSchema.parse({ executor: { directory: place('own') } })
     const accept = { kind: 'accept', title: 'Fix', scope: 'the typo', reason: 'r', name: 'fix-typo' } as never
     const sharedExecution = ticketExecution(ticket, accept, shared, '/state')
     const ownExecution = ticketExecution(ticket, accept, own, '/state')

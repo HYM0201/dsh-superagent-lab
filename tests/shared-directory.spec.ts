@@ -2,19 +2,17 @@
  * Where a Ticket works: a directory named after it, or the shared root when the deployment asks for one.
  *
  * The default is the per-Ticket directory because that is the isolation the prototype was built around. A deployment that
- * keeps the default also grows one DSH workspace per Ticket, and a workspace is what the sidebar lists — which is why the
+ * keeps the default also grows one DSH workspace per Ticket, and a workspace is what the sidebar lists 鈥?which is why the
  * setting exists and why the trade it makes is asserted here rather than left to a comment.
  */
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { SettingsSchema } from '../src/policy.ts'
 import { executionRoot, ticketDirectory } from '../src/app/execution-environment.ts'
+import { place } from './fixtures/platform.ts'
 
 const settings = (patch: Record<string, unknown>) => SettingsSchema.parse({ executor: patch })
 const stateDir = 'E:\\dsh\\state\\superagent'
-// The rule under test takes the form each platform writes, so the fixtures do too: a Windows literal would be refused on
-// POSIX and the spec would fail for the wrong reason.
-const place = (name: string): string => process.platform === 'win32' ? `H:\\${name}` : `/${name}`
 
 describe('the ticket directory', () => {
   it('names a directory after the Ticket by default, which keeps two Tickets apart', () => {
@@ -27,9 +25,13 @@ describe('the ticket directory', () => {
     expect(ticketDirectory(current, stateDir, 'a')).not.toBe(ticketDirectory(current, stateDir, 'b'))
   })
   it('works in the root itself when the deployment shares one directory', () => {
-    const shared = settings({ directory: place('dsh-workspace/_superagent-tickets'), shareDirectory: true })
+    // The configured path as a person would type it, kept apart from what the spec hands the schema, so that "accepted"
+    // and "resolved" are two claims rather than one string compared with itself.
+    const configured = place('dsh-workspace', '_superagent-tickets')
+    const shared = settings({ directory: configured, shareDirectory: true })
+    expect(shared.executor.directory).toBe(configured)
     const root = executionRoot(shared, stateDir)
-    expect(root).toBe(place('dsh-workspace/_superagent-tickets'))
+    expect(root).toBe(configured)
     // The point of the setting: every Ticket resolves to the one path, so DSH registers one workspace and the sidebar
     // lists one entry instead of one per Ticket.
     for (const name of ['a', 'b', 'fix-login']) expect(ticketDirectory(shared, stateDir, name)).toBe(root)
@@ -52,7 +54,7 @@ it('resolves byte for byte the path it did before this setting existed', () => {
     join(settings.executor.directory || join(stateDir, 'work'), name)
   const fresh = SettingsSchema.parse({})
   // The form each platform writes: a Windows literal would make this case fail on POSIX for the wrong reason.
-  const configuredPath = join(place('dsh-workspace'), '_superagent-tickets')
+  const configuredPath = place('dsh-workspace', '_superagent-tickets')
   const configured = SettingsSchema.parse({ executor: { directory: configuredPath } })
   for (const settings of [fresh, configured]) {
     for (const name of ['fix-login', 'a', 'study-inventory-947fa06a1791']) {
