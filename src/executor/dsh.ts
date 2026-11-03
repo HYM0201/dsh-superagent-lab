@@ -10,6 +10,7 @@ import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Execu
 import type { Machine } from '../deployment.ts'
 import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
 import { prepareArgv } from '../infra/prepare.ts'
+import { Preparations } from './prepare-once.ts'
 import type { Settings, RouteCandidate } from '../policy.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { chooseWorkerModel, type RouteChoice } from '../app/model-route.ts'
@@ -227,7 +228,8 @@ export class DshExecutor implements Executor {
    * a Ticket that would have succeeded had it waited. A shared root makes that the common case rather than a rare one,
    * because every Ticket names the same directory, so the work is joined rather than repeated.
    */
-  private readonly preparing = new Map<string, Promise<void>>()
+  /** One preparation per directory, so two launches naming one path do not both run the command. */
+  private readonly preparations = new Preparations()
   private readonly slots: WorkerSlots
   /** Transient failure counts tried so far: keyed by `assignment.id` for worker turns and `launch:<assignment.id>` for launches. */
   private readonly transient = new Map<string, number>()
@@ -275,12 +277,7 @@ export class DshExecutor implements Executor {
    * person, and the retry has to try again rather than join a promise that already rejected.
    */
   private async prepareOnce(directory: string, work: () => Promise<void>): Promise<boolean> {
-    const running = this.preparing.get(directory)
-    if (running) { await running; return false }
-    const started = work().finally(() => this.preparing.delete(directory))
-    this.preparing.set(directory, started)
-    await started
-    return true
+    return this.preparations.once(directory, work)
   }  private async prepareDirectory(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory ?? ''
     await mkdir(dirname(directory), { recursive: true })
