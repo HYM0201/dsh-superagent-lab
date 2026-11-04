@@ -1,6 +1,6 @@
 /** Shared view projections for triggers, tickets, threads, decisions, and channel links. */
 import { z } from 'zod'
-import { canRetry, followupOwners, latestReport, liveTicket, settled, threadKey, ticketStage, type ActorRef, type ChannelRef, type Decision,
+import { canRetry, followupOwners, latestReport, liveTicket, reasonText, settled, threadKey, ticketStage, type ActorRef, type ChannelRef, type Decision,
   type DecisionKind, type Thread, type ThreadFacts, type Ticket, type TicketStage, type Trigger } from '../../core/index.ts'
 import { allowedSender, listedBot } from '../../policy.ts'
 import type { ChannelLink, Localized } from '../../sources/kind.ts'
@@ -205,6 +205,23 @@ export function decisionView(view: Snapshot, decision: Decision) {
     rules: judged.map(rule => ({ ...view.rule(rule.rule_id), matched: rule.matched, reason: rule.reason })),
     ...audit.direction ? { direction: audit.direction } : {},
     ...thread ? { threadTitle: threadTitle(store, thread) } : {}, preview: texts.join(' / '),
-    ticketTitle: decision.ticketId ? store.tickets.get(decision.ticketId)?.title : undefined }
+    ticketTitle: decision.ticketId ? store.tickets.get(decision.ticketId)?.title : undefined,
+    // The three facts a reader needs to answer "why did this go the way it did" without opening the database.
+    policyVersion: decision.policyVersion, because: reasonText(decision.reason), route: routeOf(store, decision) }
+}
+/**
+ * Where the work went and what else it could have gone to: the Ticket's kind, the candidates the live settings name for it,
+ * and the model its latest Assignment actually ran on. The candidates are read now, not at the time of the Decision, so a
+ * route edited since shows as it stands: the Assignment's own `model` is the historical half, and it says whether the route
+ * chose it or the main model took over.
+ */
+function routeOf(store: Store, decision: Decision) {
+  if (!decision.ticketId) return undefined
+  const ticket = store.tickets.get(decision.ticketId)
+  if (!ticket) return undefined
+  const kind = ticket.taskKind ?? 'ops'
+  const assignment = ticket.assignments.at(-1)
+  return { kind, candidates: store.settings().executor.route[kind] ?? [],
+    ...assignment?.model ? { model: assignment.model } : {} }
 }
 export type DecisionView = ReturnType<typeof decisionView>
