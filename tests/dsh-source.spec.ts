@@ -200,11 +200,13 @@ describe('a reply lands in a stored Session that is not loaded', () => {
   it('writes the result as it stands, so the person reads what the worker reported', async () => {
     // A measured run put the "a worker handles it" note in front of a result as well, and the Session's own agent did what
     // that note says: it answered "已转交" and the person never saw the file it had asked for. A reply carries no note.
-    const sent: { id: string; text: string }[] = []
-    const host = { delivery: { send: async (_agent: never, id: string, text: string) => { sent.push({ id, text }) } },
+    const sent: { id: string; text: string; mode: unknown }[] = []
+    const host = { delivery: { send: async (_agent: never, id: string, text: string, mode: unknown) => { sent.push({ id, text, mode }) } },
       agent: () => ({ id: 'session-1' }), stored: async () => true }
     expect(await sendDsh(host as never, reply)).toBe('sent')
-    expect(sent).toEqual([{ id: 'out-2', text: 'H:\\study\\ok8.txt 已创建' }])
+    // Queued rather than injected: a result written into an idle Session has to start a turn, or it sits unread until the
+    // person writes again — measured at twenty minutes on a real run.
+    expect(sent).toEqual([{ id: 'out-2', text: 'H:\\study\\ok8.txt 已创建', mode: 'queue' }])
   })
   it('does not wake the Session to say a worker took the message', async () => {
     // The Session's own agent answers the person in the same second, so this line bought nothing and cost a full turn:

@@ -67,7 +67,10 @@ export async function sendDsh(host: DshChannelHost, message: OutboundMessage): P
     // Written as it stands: a reply is the result the person is waiting for, and a notice is an instruction such as
     // "say 批准 to start it". A preamble telling the agent not to repeat the work said the same thing to all of them and
     // left the person reading "已转交" where the result belonged.
-    await host.delivery.send(agent as never, message.id, message.text, { inject: `dsh-superagent ${message.kind}` }, new AbortController().signal)
+    // Queued rather than injected: an injected message waits in the next step of a turn that may never start, so a
+        // result written into an idle Session stayed unread until the person happened to write again. A queued message
+        // wakes the Session and is read in a turn of its own.
+        await host.delivery.send(agent as never, message.id, message.text, 'queue', new AbortController().signal)
     return 'sent'
   }
   // No loaded agent: the Session is still stored whenever a person has it and is merely not viewing it.
