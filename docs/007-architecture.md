@@ -424,6 +424,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Test | Covers |
 | --- | --- |
+| `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/artifacts.spec.ts` | The eport.json a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |

@@ -167,12 +167,16 @@ export function threadSummary(view: Snapshot, thread: Thread) {
     const ticket = store.tickets.get(id)
     return { id, title: ticket?.title ?? id, state: !ticket ? 'unknown' : liveTicket(ticket) ? 'open' : 'ended' }
   })
-  const pending = awaitingEval(view, thread).length
+  const waiting = awaitingEval(view, thread)
+  const pending = waiting.length
   return { key: thread.key, source: thread.ref.source, title: threadTitle(store, thread), stage: threadStage(thread, pending, tickets),
     latest: latestOnThread(view, thread), lastAt: thread.lastAt ?? thread.createdAt, createdAt: thread.createdAt,
     subscriptions: thread.subscriptions.length, tickets,
     evaluating: thread.evaluating ? { id: thread.evaluating.id, strength: thread.evaluating.strength, triggers: thread.evaluating.triggerIds.length, startedAt: thread.evaluating.startedAt, deadline: thread.evaluating.deadline } : undefined,
-    pending, pollError: attribute(thread.meta.pollError), url: threadUrl(store, thread),
+    pending, queue: waiting.flatMap(id => {
+      const trigger = store.triggers.get(id)
+      return trigger ? [{ id, at: trigger.at, human: !!trigger.human, text: (trigger.text ?? '').slice(0, 80) }] : []
+    }), pollError: attribute(thread.meta.pollError), url: threadUrl(store, thread),
     facts: (thread.meta.facts ?? {}) as ThreadFacts }
 }
 export type ThreadSummaryView = ReturnType<typeof threadSummary>
