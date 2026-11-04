@@ -1,0 +1,42 @@
+# Decisions that are not going to change
+
+Three questions come back often enough to be answered once, here, with the reason each answer is what it is. A decision
+that a later person cannot re-derive from the code is the one that gets undone by accident.
+
+## 1. A Ticket does not split into a tree of Tickets
+
+A Ticket is one request, one worker, one Session, one ending. Work that needs several steps in an order is written into
+the Ticket's own instructions and carried out by one worker.
+
+A dependency graph — a parent that spawns children, waits for the parallel ones, then runs the ones that depend on them —
+needs four things this design does not have: a child object with its own mandate, a scheduler that holds a child until
+its parents end, a rule for what a parent reports when one child fails, and a way to raise the parent's cap when children
+spend its attempts. Each of those changes what `accept` means, and `accept` is the only operation that creates a Mandate
+(`docs/002-authorization.md`). Doing it for one request that could have been a longer instruction is a poor trade.
+
+Revisit when a real request arrives that cannot be written as one instruction — a release that must build, then test,
+then publish, each long enough that a single Session would run out of context.
+
+## 2. `gh` and the blocked-command list stay host-wide
+
+`PATH` belongs to the host process, so every shell in every Session resolves the same `worker-bin` shims. Two
+consequences are accepted rather than fixed:
+
+- A person running `gh` in the DSH window reaches the agent's GitHub account. They are told to call the CLI by absolute
+  path (`E:\Tools\GitHubCLI\bin\gh.exe`) when that matters.
+- A command named in `blockedCommands` is refused in the person's own shell too.
+
+The narrow fix exists only for what can be decided per shell: the git configuration, which the `git` shim applies by
+`DSH_SESSION_ID` (`docs/pitfalls.md` §41). `gh` cannot follow it, because the same person and the same worker would both
+want a working `gh`, and the split that matters is the account, not the shell. Splitting the account means a second
+`gh auth login` and a second `GH_CONFIG_DIR`; the two hosts files on this machine both name the agent account today, so
+the split would produce "the same account" or "not logged in", not two identities.
+
+## 3. The usage view counts time and outcomes, and reports tokens only when it can read them
+
+The store keeps Mandates, assignments and reports; it does not keep token counts, and it should not start: a count kept
+in the store can disagree with the model provider's bill and would then be trusted anyway.
+
+The numbers do exist in the Session log — an `assistant/message` event carries `usage: {inputTokens, outputTokens,
+totalTokens, cacheReadTokens}`. Where the view can read the worker Session that ran an assignment, it sums those and says
+so; where the log is gone, it says tokens were not recorded instead of printing a zero.
