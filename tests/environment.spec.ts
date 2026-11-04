@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SENSITIVE_ENV_PATTERN, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -94,19 +94,24 @@ describe('worker shims', () => {
   it("gives the isolated git configuration to a worker's shell and to no other shell in the host", async () => {
     await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), [])
     const bin = workerBin(dir)
-    const path = pathEntry(bin, ...systemPath(), process.env.PATH ?? '')
+    // A host running a Ticket holds that worker's environment itself, so the operator baseline is spelled out here:
+    // its own PATH without that directory, and a gitconfig of its own with no origin in it.
+    const operator = join(dir, 'operator-gitconfig'); writeFileSync(operator, '')
+    const host = (process.env.PATH ?? '').split(delimiter).filter(entry => !entry.includes('superagent')).join(delimiter)
+    const path = pathEntry(bin, ...systemPath(), host)
     // An empty home directory, so no operator gitconfig can name an origin and confuse the comparison.
     const home = join(dir, 'home'); mkdirSync(home)
-    const env = { PATH: path, PATHEXT: process.env.PATHEXT, HOME: home, USERPROFILE: home }
-    // `--show-origin` quotes a path and doubles its backslashes, so both sides are read in the same spelling.
-    const plain = (value: string): string => value.replaceAll('"', '').replaceAll('\\\\', '\\')
+    const env = { PATH: path, PATHEXT: process.env.PATHEXT, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: operator, GIT_CONFIG_NOSYSTEM: '1' }
+    // The deployment's gitconfig carries a mark no other file has, so the comparison does not depend on how git
+    // spells a path in `--show-origin` output.
+    writeFileSync(workerGitConfig(dir), `${readFileSync(workerGitConfig(dir), 'utf8')}[probe]\n\tseen = yes\n`)
     const origins = async (sessionId: string): Promise<string> =>
-      plain(await collect(join(bin, shimFile('git')), ['config', '--list', '--show-origin'], { ...env, DSH_SESSION_ID: sessionId }))
+      collect(join(bin, shimFile('git')), ['config', '--list', '--show-origin'], { ...env, DSH_SESSION_ID: sessionId })
     // A worker's shell reads the deployment's gitconfig, which demands an explicit identity.
-    expect(await origins('worker-t1')).toContain(plain(workerGitConfig(dir)))
+    expect(await origins('worker-t1')).toContain('probe.seen=yes')
     // The operator's own Session reads their own configuration: the host's environment holds none of this, and the
     // shim applies it only where the Session says it is a worker's.
-    expect(await origins('session-t1')).not.toContain(workerGitConfig(dir))
+    expect(await origins('session-t1')).not.toContain('probe.seen=yes')
   })
   it('treat a blocked name that differs only in case as the command workers need', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), ['GH', 'git'])

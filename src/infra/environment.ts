@@ -91,6 +91,16 @@ async function own(file: string, text: string, mode = 0o644): Promise<void> {
 }
 
 /**
+ * The host's PATH without any `worker-bin` directory. A second deployment's shims can sit earlier on the host's PATH,
+ * and a shim that forwards to another shim would hand every shell that deployment's configuration, so the program to
+ * forward to is resolved here without them.
+ */
+const withoutWorkerBins = (path: string): string => {
+  const separator = isWindows ? ';' : ':'
+  return path.split(separator).filter(entry => !/(^|[\\/])worker-bin([\\/]|$)/i.test(entry)).join(separator)
+}
+
+/**
  * Atomically writes worker CLI shims and the isolated git configuration file into the state directory, refusing to overwrite foreign files.
  * Each shim strips the shim directory from PATH before running the real program, so a wrapper that resolves `gh` or
  * `lark-cli` by name reaches the real binary instead of the shim that called it.
@@ -130,9 +140,12 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   // configuration, which is why the host's environment no longer names it. The real program is resolved here, before
   // this shim can be reached by name, and a machine without git keeps the earlier behavior of no shim at all.
   const worker = workerShellVariables(stateDir)
+  // A batch file is read in the console code page, so a path outside ASCII cannot be written into one: the shim names
+  // the file beside its own directory instead, and the bytes come from the environment rather than from the file.
+  const inShim = isWindows ? { ...worker, GIT_CONFIG_GLOBAL: '!DSH_SHIM_SELF!\\..\\worker-gitconfig' } : worker
   try {
-    const real = resolveProgram('git', { exclude: dir })
-    await shim('git', isWindows ? forwardingBody(real, dir, worker) : `${withoutShims}\n${workerCase(worker)}\nexec ${shellQuote(real)} "$@"`)
+    const real = resolveProgram('git', { exclude: dir, path: withoutWorkerBins(process.env.PATH ?? process.env.Path ?? '') })
+    await shim('git', isWindows ? forwardingBody(real, dir, inShim) : `${withoutShims}\n${workerCase(worker)}\nexec ${shellQuote(real)} "$@"`)
   } catch { /* No git on this machine: setup reports that through its own check, and a shim would only hide it. */ }
   await shim('gh', github ? run(github.cli) : refuse('gh is unavailable: this installation has no GitHub connection.'))
   await shim('lark-cli', feishu ? run(feishu.cli) : refuse('lark-cli is unavailable: this installation has no Feishu bot.'))

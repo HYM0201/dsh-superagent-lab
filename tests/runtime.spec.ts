@@ -1019,7 +1019,8 @@ it('writes worker shims and the agent environment from the configuration only, a
   expect(process.env.GIT_AUTHOR_NAME).toBeUndefined()
   // The git shim is where a worker's shell is given the isolated configuration, and reads it back here.
   const shim = readFileSync(join(bin, shimName('git')), 'utf8')
-  expect(shim).toContain(workerGitConfig(directory))
+  // A batch file is read in the console code page, so the shim names the file beside itself instead of the absolute path.
+  expect(shim).toContain('worker-gitconfig')
   expect(shim).toContain('DSH_SESSION_ID')
   expect(shim).toContain('worker-')
   expect(process.env.PATH?.split(isWindows ? ';' : ':')[0]).toBe(bin)

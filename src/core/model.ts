@@ -49,6 +49,8 @@ export interface TriggerDisposition {
    * without its worker taking it up no longer counts.
    */
   fanout: string[]
+  /** The Tickets this message's approval started, so the record says why a held one began. */
+  approved?: string[]
   /** The tickets of `fanout` it reached only on a Thread their Executor follows for context, which makes it none of theirs. */
   context?: string[]
   /** A person, or the main Session for a message no ticket decides, sent it to Eval again; a hand-back does not set it. */
@@ -285,6 +287,8 @@ export type TicketEndBy = 'executor' | 'human'
 export type TicketOutcome = 'completed' | 'merged' | 'closed' | 'dropped' | 'stopped'
 /** A question for a person; `triggerId` is the human message that raised it, whose conversation it goes back to. */
 export interface Attention { id: string; question: string; triggerId?: string }
+/** A request held before it starts, with the wording that matched and the person it is waiting on. */
+export interface Approval { id: string; question: string; matched: string; triggerId: string; at: string }
 /** Ticket aggregate: an authorized work item with its assignments, channels, thread bindings, and inputs. */
 export interface Ticket {
   id: string
@@ -297,6 +301,11 @@ export interface Ticket {
   ended?: { at: string; by: TicketEndBy; outcome: TicketOutcome; reason?: string }
   /** Open question for a person; cleared by the executor or when the ticket ends. */
   attention?: Attention
+  /**
+   * Work the host will not start until a person approves it, with the wording that made it look destructive; cleared by
+   * the approval or when the ticket ends. Nothing starts while it is set, so a message on the Thread cannot start it.
+   */
+  approval?: Approval
   assignments: Assignment[]
   inputs: TicketInput[]
   /** Inputs not yet handed to a running assignment. */

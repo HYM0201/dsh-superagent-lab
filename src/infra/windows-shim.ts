@@ -69,7 +69,6 @@ const stripShimDirectory = [
   ')',
   'if defined DSH_SHIM_REST set "PATH=!DSH_SHIM_REST:~1!"',
   'set "DSH_SHIM_REST="',
-  'set "DSH_SHIM_SELF="',
 ]
 
 /**
@@ -88,7 +87,9 @@ export function forwardingBody(program: string, shimDir: string, workerEnv: Reco
     '@echo off',
     'setlocal EnableExtensions EnableDelayedExpansion',
     ...stripShimDirectory,
+    // The guard may name a file beside the shim itself, so the directory stays defined until after it runs.
     ...workerGuard(workerEnv),
+    'set "DSH_SHIM_SELF="',
     // Delayed expansion makes `!` syntax, and the forwarded arguments are raw text from the caller. Turning it off
     // before the `%*` line keeps a caller's `!` intact; the strip above is the only step that needs it.
     'setlocal DisableDelayedExpansion',

@@ -269,7 +269,7 @@ describe('subscription fan-out', () => {
     const h = harness()
     const decision = accepted(h)
     const ticket = h.repo.tickets.get(decision.ticketId!)!
-    h.engine.receive({ ...resumes('2', { actor: guest }), text: '改成写另一个文件' }); h.pump()
+    h.engine.receive({ ...resumes('2', { actor: member }), text: '改成写另一个文件' }); h.pump()
     // The correction reaches no running work: the Ticket it corrects ends, with the reason a person can read.
     expect(h.repo.tickets.get(ticket.id)!.ended).toMatchObject({ by: 'human', outcome: 'stopped' })
     expect(h.repo.tickets.get(ticket.id)!.ended!.reason).toBe("replaced by a person's correction")
@@ -277,6 +277,12 @@ describe('subscription fan-out', () => {
     expect(h.repo.triggers.disposition('2')).toMatchObject({ fanout: [], replaced: [ticket.id] })
     // It waits for a decision of its own, instead of queueing behind the order it replaces.
     expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['2'])
+    // A guest's correction adds to the work: only a message the policy takes as explicit may end a Ticket.
+    const h3 = harness()
+    const kept = accepted(h3)
+    h3.engine.receive({ ...resumes('2', { actor: guest }), text: '改成写另一个文件' }); h3.pump()
+    expect(h3.repo.tickets.get(kept.ticketId!)!.ended).toBeUndefined()
+    expect(h3.repo.tickets.get(kept.ticketId!)!.inputs).toHaveLength(1)
     // A message that only adds to the work is still an Input of the running Ticket.
     const h2 = harness()
     const other = accepted(h2)
@@ -1790,5 +1796,41 @@ describe('ignores from the card', () => {
     // Accepting an inferred candidate still takes an assessment's matched rules.
     h.engine.receive(trigger('5', { actor: guest })); h.engine.reevaluate('5'); h.pump()
     expect(() => h.engine.decide('5', { kind: 'accept', title: 'Fix', scope: 'small', reason: 'chat' })).toThrow(new UserError('notExplicit'))
+  })
+})
+
+/**
+ * A request that reads as destroying work is the one case where starting costs more than waiting: by the time a worker
+ * says what it is about to run, the command already ran. The wording that held it is the only thing the host has.
+ */
+describe('approval for destructive work', () => {
+  const held = () => {
+    const h = harness()
+    h.engine.receive(trigger('1', { text: 'rm -rf H:\\study\\old', threads: [{ source: 'chat', id: 't1' }] }))
+    h.pump()
+    const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Clean the folder', scope: 'small', reason: 'requested', acknowledgement: 'ok' })
+    h.settle()
+    return { h, ticketId: decision.ticketId! }
+  }
+
+  it('holds the work, starts nothing, and says what it matched', () => {
+    const { h, ticketId } = held()
+    expect(h.repo.tickets.get(ticketId)!.approval).toMatchObject({ matched: 'rm -rf' })
+    expect(h.executor.start).not.toHaveBeenCalled()
+    expect(h.outbox.map(message => message.text).join('\n')).toContain('Held for approval')
+    expect(ticketStage(h.repo.tickets.get(ticketId)!)).toEqual({ stage: 'person', action: 'approve' })
+  })
+
+  it('starts it when a person approves, and leaves it held for a message that is not an approval', () => {
+    const { h, ticketId } = held()
+    h.engine.receive(trigger('2', { text: 'what is it doing?', threads: [{ source: 'chat', id: 't1' }] }))
+    h.settle()
+    expect(h.executor.start).not.toHaveBeenCalled()
+    expect(h.repo.tickets.get(ticketId)!.approval).toBeDefined()
+    h.engine.receive(trigger('3', { text: '批准', threads: [{ source: 'chat', id: 't1' }] }))
+    h.settle()
+    expect(h.repo.tickets.get(ticketId)!.approval).toBeUndefined()
+    expect(h.executor.start).toHaveBeenCalledTimes(1)
+    expect(h.repo.triggers.disposition('3')?.approved).toEqual([ticketId])
   })
 })

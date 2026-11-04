@@ -1,5 +1,6 @@
 /** Trigger ingestion, thread correlation, subscription fan-out, and evaluation queuing. */
 import { key } from './ids.ts'
+import { APPROVES } from './tickets.ts'
 import { isoTime, liveTicket, threadKey } from './model.ts'
 import type { Ticket, Trigger } from './model.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
@@ -54,8 +55,11 @@ export class Intake extends EnginePart {
       this.tickets.addInput(ticket, { id: key('input', ticketId, 'trigger', trigger.id), kind: 'trigger', triggerId: trigger.id, at,
         ...trigger.human ? { human: true } : {}, ...followed ? { context: true } : {} })
     }
+    const approved = trigger.human && APPROVES.test(trigger.text ?? '')
+      ? [...reached.keys()].filter(ticketId => this.tickets.approve(ticketId, at)) : []
     const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
-    const disposition = { fanout, ...context.length ? { context } : {}, ...replaced.length ? { replaced } : {}, at }
+    const disposition = { fanout, ...context.length ? { context } : {}, ...replaced.length ? { replaced } : {},
+      ...approved.length ? { approved } : {}, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
     if (trigger.human) this.holdOff(trigger, fanout.length)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the
@@ -84,8 +88,21 @@ export class Intake extends EnginePart {
    * about the work, not an instruction to abandon it. The replaced Tickets leave `reached`, so no Input lands on them and
    * the disposition names them under `replaced`.
    */
+  /**
+   * Whether a person's message replaces running work rather than adding to it: the wording has to read as a correction
+   * and the policy has to take this person's message as an explicit request. A guest's remark in a Thread can end only
+   * what the panel ends for it, never a ticket it did not start.
+   */
+  private replaces(trigger: Trigger): boolean {
+    if (!trigger.human || !REPLACES.test(trigger.text ?? '')) return false
+    const thread = this.repo.threads.get(threadKey(trigger.threads[0]!))
+    if (!thread) return false
+    const gate = this.options.policy().gate(trigger, thread, [])
+    return gate.admissible && gate.strength === 'explicit'
+  }
+
   private corrected(trigger: Trigger, reached: Map<string, { ticket: Ticket; context: boolean }>, at: string): string[] {
-    if (!trigger.human || !REPLACES.test(trigger.text ?? '')) return []
+    if (!this.replaces(trigger)) return []
     const stopped: string[] = []
     for (const [ticketId, { ticket }] of reached) {
       if (!liveTicket(ticket)) continue

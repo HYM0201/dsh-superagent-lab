@@ -10,6 +10,20 @@ import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
 import { canRetry } from './stage.ts'
 
+/**
+ * Wording that asks for something a person would rather approve first: deleting a tree, discarding uncommitted work,
+ * formatting a volume, dropping a database. It is matched against what the request says, never against a worker's plan.
+ */
+const DESTRUCTIVE = /\brm\s+-[a-z]*[rf]|\bdel\s+\/[a-z]*[sq]|\bremove-item\b[^\n]*-(recurse|force)|\bgit\s+reset\s+--hard\b|\bgit\s+clean\s+-[a-z]*[fd]|\bdrop\s+(table|database|schema)\b|\btruncate\s+table\b|\bformat\s+[a-zA-Z]:/i
+
+/** The wording a person answers with to start work the host held for approval. */
+export const APPROVES = /^(批准|同意|批准执行|确认执行|approve|approved|go ahead|proceed)/i
+
+/** The wording in 	ext that held a Ticket for approval, or undefined when nothing there looks destructive. */
+export function destructive(text: string): string | undefined {
+  return DESTRUCTIVE.exec(text)?.[0].trim()
+}
+
 const sameChannel = (a: ChannelRef, b: ChannelRef): boolean => JSON.stringify(a) === JSON.stringify(b)
 /** Whether an Input is a message no person wrote, such as CI's, a bot's, or the main Session's note. */
 export const automatic = (input: TicketInput | undefined): boolean => input?.kind === 'note' || (input?.kind === 'trigger' && !input.human)
@@ -88,6 +102,14 @@ export class Tickets extends EnginePart {
     this.repo.tickets.save(ticket)
     for (const triggerId of triggerIds) for (const ref of this.repo.triggers.get(triggerId)?.threads ?? []) this.subscribe(id, ref)
     if (outcome.acknowledgement && primary) this.replies.acknowledgeAccepted(id, primary, outcome.acknowledgement)
+    // Work that reads as destructive waits for a person: a worker that starts anyway has already done the damage, and
+    // the request itself is the only thing available before the first command runs.
+    const risk = primary?.human ? destructive(this.requestText(ticket)) : undefined
+    if (risk && primary) {
+      this.hold(ticket, risk, primary.id, at)
+      this.emit('ticket.created', { ticketId: id, decisionId, strength: mandate.strength })
+      return
+    }
     this.options.executor.start(this.require(id), assignment)
     this.emit('ticket.created', { ticketId: id, decisionId, strength: mandate.strength })
   }
@@ -273,13 +295,46 @@ export class Tickets extends EnginePart {
     ticket.inputs.push(input); ticket.updatedAt = this.now()
     // Hold back automated inputs while the worker is waiting on a person.
     const held = liveTicket(ticket) && automatic(input) && waitsForPerson(ticket)
+    // A Ticket held for approval starts on the approval and on nothing else, whatever arrives on its Thread meanwhile.
+    const waiting = !!ticket.approval
     if (!held) ticket.undelivered.push(input.id)
     this.repo.tickets.save(ticket)
-    if (!liveTicket(ticket) || held) return
+    if (!liveTicket(ticket) || held || waiting) return
     const running = runningAssignment(ticket), latest = latestAssignment(ticket)
     if (running) this.options.executor.deliver(ticket, running)
     else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.options.executor.start(ticket, latest)
   }
+  /** Everything the request said: its title and the words of every Trigger that reached it. */
+  private requestText(ticket: Ticket): string {
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    return [ticket.title, origin?.text ?? '', ...this.triggersOf(ticket).map(trigger => trigger.text ?? '')].join('\n')
+  }
+
+  /** Hold a Ticket for a person's approval instead of starting it, and say so where the request came from. */
+  private hold(ticket: Ticket, matched: string, triggerId: string, at: string): void {
+    const question = `Held for approval: the request says "${matched}", which can destroy work. Say 批准 to start it.`
+    ticket.approval = { id: key('approval', ticket.id), question, matched, triggerId, at }
+    ticket.updatedAt = at
+    this.repo.tickets.save(ticket)
+    const channel = this.repo.triggers.get(triggerId)?.channel
+    if (channel) {
+      this.options.outbox.send({ id: key('notice', ticket.id, 'approval'), channel, kind: 'notice', ticketId: ticket.id,
+        text: `[dsh-superagent] ${question}` })
+    }
+  }
+
+  /** Start a Ticket the host held, once a person approved it; approving twice changes nothing. */
+  approve(ticketId: string, at: string): boolean {
+    const ticket = this.repo.tickets.get(ticketId)
+    if (!ticket?.approval || !liveTicket(ticket)) return false
+    delete ticket.approval
+    ticket.updatedAt = at
+    this.repo.tickets.save(ticket)
+    const latest = latestAssignment(ticket)
+    if (latest?.state === 'pending') this.options.executor.start(ticket, latest)
+    return true
+  }
+
   /**
    * Resume an ended ticket under its unchanged Mandate when a person's message on one of its Threads waits for it: no Eval
    * and no Decision, since nothing new is authorized. One whose Mandate the current Policy no longer holds stays ended and
@@ -455,7 +510,7 @@ export class Tickets extends EnginePart {
       && (!readBefore(input, until) || ticket.undelivered.includes(input.id)) ? [input.id] : []))
     // An end dated earlier, such as a PR's merge, does not move the ticket's last change back.
     ticket.ended = { at, by, outcome, ...why }; ticket.undelivered = []; ticket.updatedAt = this.now()
-    delete ticket.attention; delete ticket.delivery
+    delete ticket.attention; delete ticket.delivery; delete ticket.approval
     // The Assignments the end stops end with it; the ticket's end says why.
     for (const assignment of stopping) { assignment.state = 'ended'; assignment.endedAt = at }
     this.repo.tickets.save(ticket)
