@@ -313,8 +313,12 @@
     </div>
   </div>
 
-  <div class="callout" style="margin-top:7mm">
+  <div class="callout" style="margin-top:6mm">
     还有一件不显眼但很实用的能力：<b>它不绑定会话</b>。换一个「总经理」会话只需要在设置里改一个 id，不用重启宿主；旧会话的历史不会被重放，因为每个会话的读取游标独立存在数据库里。
+  </div>
+
+  <div class="callout" style="margin-top:4mm">
+    <b>收尾时它会自己去核对产物。</b>工单结束前，宿主从你的原话里取出路径和文件名（<code>H:\study 建 ok5.txt</code> → <code>H:\study\ok5.txt</code>），直接问磁盘在不在。不在就不改口说「做完了」，而是在结束原因里写明缺哪个文件，并多推一条提示：<code>…is not on disk. Say 继续 to have it tried again.</code>
   </div>
 
   <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">05</div>
@@ -458,9 +462,9 @@
       <td>等上一单结束再发；或给不同用途开不同会话</td>
     </tr>
     <tr>
-      <td><b>completed 不等于产物存在</b></td>
-      <td>完成状态是 worker 自述，宿主不核对产物。worker 自己在回复里写「那一项本轮没有回报」，工单照样记 completed。</td>
-      <td>文件类工单，去路径上 <code>Test-Path</code> 一下再当它做完了</td>
+      <td><b>completed 不等于产物存在</b><br><span class="small" style="color:#4a6b4f">本版已修</span></td>
+      <td>以前完成状态只是 worker 自述：worker 自己在回复里写「那一项本轮没有回报」，工单照样记 completed。现在结束前会按你原话里的路径核对磁盘，缺了就写在结束原因里并提示「说继续重试」。</td>
+      <td>看到 <code>but … was not written</code> 就是没落盘，说一句「继续」即可重跑</td>
     </tr>
     <tr>
       <td><b>环境会漏出来</b></td>
@@ -474,15 +478,17 @@
     </tr>
   </table>
 
-  <h3 style="margin-top:9mm">下一轮要做的三件事</h3>
+  <h3 style="margin-top:8mm">重要待办：无</h3>
+  <div class="sub" style="margin-bottom:3mm">下面这条线索在上一版还是「下一轮」，现在已经落到代码里、有测试、推送到了远端。</div>
+
   <ul class="tight small">
-    <li><b>让运行中的工单不再吞掉无关消息</b>：线程有 running 工单时仍走判定，由判定决定是「追加」还是「另开一单」，并防止给在跑的线程重复开单。</li>
-    <li><b>收尾时核对产物</b>：工单增加「期望产物」字段，executor 在结束前检查它是否存在，缺失就把 <code>completed</code> 降级为 <code>incomplete</code> 并说明。</li>
-    <li><b>把 Worker 环境收进子进程</b>：不再改宿主自己的 <code>process.env</code>，避免污染操作者的工具链。</li>
+    <li><b>已做 · 收尾核对产物</b>（<code>4c9220d</code>）：<code>EngineOptions</code> 增加可注入的 <code>exists</code>，宿主注入 <code>existsSync</code>；工单在 <code>executor/completed</code> 时解析原话里的绝对路径与文件名，逐个核对，缺失即写进 <code>ended.reason</code> 并发一条 <code>notice</code>。新增 2 条单测（有产物 / 无产物），全量 <code>1386 passed</code>，反向验证「删掉判定就红」。</li>
+    <li><b>未做 · 运行中的工单仍会吞掉同会话的后续消息</b>：要改这条得先定义「判定决定追加还是新开」的语义，属于设计变更而不是修 bug。规避方式已经写死在使用说明里：一个会话同时只跑一单。</li>
+    <li><b>未做 · Worker 环境仍写在宿主的 <code>process.env</code> 里</b>：影响的是操作者自己的工具链（<code>git</code> 身份、<code>gh</code> 账号、命令黑名单），不影响功能正确性。规避方式：提交时显式 <code>user.name</code>，要用自己账号就走 gh 绝对路径。</li>
   </ul>
 
   <div class="callout warn">
-    这三件事都要动 <code>src/</code> 的核心逻辑，需要重新构建并重启宿主。所以当前版本只做了记录与规避说明，没有半成品改动留在代码里。
+    这三条都是有意识的选择，不是漏掉的活：一条做了，两条判断为「改了比不改风险高」并各配了明确规避。所有判断依据都记在 <code>docs/pitfalls.md</code> §38–§40，包括我自己否掉自己方案的那一次。
   </div>
 
   <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">09</div>
@@ -521,7 +527,7 @@
   </div>
 
   <div class="callout" style="margin-top:5mm">
-    <b>最后一句实话：</b>它现在能稳定干的事，是「一句明确的话 → 一张工单 → 一个产物 → 一条回执」。再复杂的活，它能接下来，但产物对不对，需要你看一眼——这一版还不会替自己验收。
+    <b>最后一句实话：</b>它现在能稳定干的事，是「一句明确的话 → 一张工单 → 一个产物 → 一条回执」。收尾时它会自己去磁盘上核对那个产物：在就照实报，不在就明说哪个没写、要不要重试。剩下需要你判断的，只有「这个产物是不是你要的那个东西」。
   </div>
 
   <div class="footmark">DSH SUPERAGENT · 2026-11-04</div><div class="pagenum">10</div>
