@@ -16,8 +16,9 @@ interface Hooks {
   emit?: (event: { type: string; data: Record<string, unknown> }) => void
   prepareTicket?: EngineOptions['prepareTicket']
   exists?: (path: string) => boolean
+  artifacts?: EngineOptions['artifacts']
 }
-function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket, exists }: Hooks = {}) {
+function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket, exists, artifacts }: Hooks = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
   const withdrawn: string[] = []
@@ -46,7 +47,7 @@ function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket, e
     withdraw: id => { withdrawn.push(id) },
   }
   const engine = new Engine({ repo, scope, policy: () => policy, assessor, executor, outbox: queued,
-    ...emit ? { emit } : {}, ...prepareTicket ? { prepareTicket } : {}, ...exists ? { exists } : {}, now: () => new Date(Date.UTC(2026, 8, 23, 0, 0, clock)).toISOString() })
+    ...emit ? { emit } : {}, ...prepareTicket ? { prepareTicket } : {}, ...exists ? { exists } : {}, ...artifacts ? { artifacts } : {}, now: () => new Date(Date.UTC(2026, 8, 23, 0, 0, clock)).toISOString() })
   /** Simulate the executor starting queued assignments (unless `launch` is false) and delivering pending ticket inputs. */
   function settle({ launch = true } = {}) {
     for (;;) {
@@ -98,6 +99,34 @@ describe('unproduced files', () => {
     const { ticket, notices } = run(() => true)
     expect(ticket.ended?.reason).toBeUndefined()
     expect(notices).toEqual([])
+  })
+  /**
+   * A worker that leaves `report.json` says what it changed in a shape the host can check, which beats reading the names out
+   * of a request: the request names the input it read as often as the output it wrote.
+   */
+  const reported = (artifacts: NonNullable<EngineOptions['artifacts']>, exists: (path: string) => boolean, directory?: string) => {
+    const h = harness({}, { exists, artifacts })
+    h.engine.receive(trigger('1', { text: '在 H:\\study 建 ok.txt' })); h.pump()
+    const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: '建 ok.txt', scope: 'small', reason: 'requested', acknowledgement: 'ok' })
+    h.settle()
+    const ticket = h.repo.tickets.get(decision.ticketId!)!
+    if (directory) { ticket.execution = { name: 't', assignment: 'a', directory }; h.repo.tickets.save(ticket) }
+    h.engine.report(decision.ticketId!, { state: 'ready', summary: 'done' })
+    return { ticket: h.repo.tickets.get(decision.ticketId!)!, notices: h.outbox.filter(message => message.kind === 'notice' && message.text.includes('not on disk')) }
+  }
+  it('checks the files the worker names in its own report.json, and says they came from there', () => {
+    const { ticket, notices } = reported(() => ({ changedFiles: ['C:\\work\\out.md'] }), () => false)
+    expect(ticket.ended).toMatchObject({ outcome: 'completed', reason: 'completed, but C:\\work\\out.md was not written, which its report.json names' })
+    expect(notices.map(message => message.text)).toEqual([expect.stringContaining('C:\\work\\out.md')])
+  })
+  it('believes report.json over the names in the request', () => {
+    const { ticket, notices } = reported(() => ({ changedFiles: ['C:\\work\\out.md'] }), path => path === 'C:\\work\\out.md')
+    expect(ticket.ended?.reason).toBeUndefined()
+    expect(notices).toEqual([])
+  })
+  it('reads a relative path in report.json against the ticket directory', () => {
+    const { ticket } = reported(() => ({ changedFiles: ['out.md'] }), path => path === 'C:\\work\\out.md', 'C:\\work')
+    expect(ticket.ended?.reason).toBeUndefined()
   })
 })
 describe('intake', () => {

@@ -15,8 +15,30 @@ export interface EngineOptions {
   prepareTicket?: (ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>) => Ticket
   /** Whether a path is on disk, for checking work that says it wrote a file. Absent, nothing is checked. */
   exists?: (path: string) => boolean
+  /**
+   * What a worker left in its Ticket directory as structure rather than prose, read when the ticket ends. Absent, or a
+   * directory holding no such file, the ticket falls back to reading the names a request spelled out.
+   */
+  artifacts?: (ticket: Ticket) => WorkerArtifacts | undefined
   now?: () => string
   emit?: (event: DomainEvent) => void
+}
+
+/**
+ * What a worker says it did, in a shape the host can check: the file it left its Ticket directory as `report.json`.
+ *
+ * A worker's prose report cannot be checked at all, so the host can only take it on faith; these fields are the part of a
+ * report a machine can hold to. Every field is optional: a worker that did nothing to a file writes none.
+ */
+export interface WorkerArtifacts {
+  /** Paths the work wrote or changed, absolute or relative to the Ticket's directory. */
+  changedFiles?: string[]
+  /** Commands the work ran, by name, for a reader who wants to know what touched the machine. */
+  commands?: string[]
+  /** Commands the work ran to check itself, so "it passes" can be read rather than believed. */
+  tests?: string[]
+  /** What the work deliberately did not do, which a person reads as scope rather than as a failure. */
+  skipped?: string[]
 }
 
 /**

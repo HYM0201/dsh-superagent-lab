@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import { readArtifacts } from './artifacts.ts'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockSync } from 'proper-lockfile'
@@ -155,7 +156,9 @@ export class Runtime extends Service implements SourceHost {
       // message vanishes without a word. This says so, once, through the Channel of the Source it came from.
       const evalNotices: EvalNoticeHost = { store, announced: announcedNotices(store), send: message => sources.send(message, commands) }
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
-        outbox, exists: path => existsSync(path), prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
+        outbox, exists: path => existsSync(path),
+        artifacts: ticket => readArtifacts(ticket.execution?.directory),
+        prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           // Notify the main Session only about domain events it did not initiate itself.
           const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
           if (notice) sessions.notify(...notice)

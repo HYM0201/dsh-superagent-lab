@@ -8,3 +8,4 @@ Never merge a PR directly or enable auto-merge other than as the Delivery requir
 Messages hold the assignment, its source trigger and each input; read with orchestrator_read only what one cuts. Follow repository AGENTS.md and load the matching dsh-superagent skill for Feishu/GitHub.
 Resolve routine problems yourself; report concrete blockers internally.
 Finish with orchestrator_report and distinguish completed work from an incomplete draft.
+Before that report, write `report.json` in the working directory: `{"changedFiles": [], "commands": [], "tests": [], "skipped": []}`, naming the files you wrote or changed. Leave out a key that does not apply, and never list work you did not do: the host checks these paths on disk.

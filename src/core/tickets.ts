@@ -1,5 +1,5 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.ts'
@@ -389,22 +389,36 @@ export class Tickets extends EnginePart {
     ticket.undelivered.unshift(...untaken.map(input => input.id))
   }
   /**
-   * The files the work asked for that are not on disk: the absolute path a request names joined with the file name it names,
-   * or that name alone when it names no directory. Empty for work that asks for no file, and for work where one of the named
-   * files is there, since a request commonly names an input it reads beside the output it writes.
+   * The files the work asked for that are not on disk: what the worker's own `report.json` claims, when it wrote one, and
+   * otherwise the absolute path a request names joined with the file name it names, or that name alone when it names no
+   * directory. Empty for work that asks for no file, and for work where one of the named files is there, since a request
+   * commonly names an input it reads beside the output it writes. `reported` says the worker claimed these files itself.
    */
-  private unproduced(ticket: Ticket): string[] {
+  private unproduced(ticket: Ticket): { missing: string[]; reported: boolean } {
     const exists = this.options.exists
-    if (!exists) return []
+    if (!exists) return { missing: [], reported: false }
+    const claimed = this.claimed(ticket, exists)
+    if (claimed) return { missing: claimed, reported: true }
     // The request the accept decided is the ticket's origin, and reaches it as no Input: its own words are the first to read.
     const origin = this.repo.triggers.get(ticket.origin.triggerId)
     const text = [ticket.title, origin?.text ?? '', ...this.triggersOf(ticket).map(trigger => trigger.text ?? '')].join('\n')
-    if (!CREATES.test(text)) return []
+    if (!CREATES.test(text)) return { missing: [], reported: false }
     const files = [...new Set(text.match(NAMED_FILE) ?? [])]
-    if (!files.length) return []
+    if (!files.length) return { missing: [], reported: false }
     const dirs = [...new Set(text.match(ABSOLUTE_PATH) ?? [])]
     const wanted = dirs.length ? files.flatMap(file => dirs.map(dir => join(dir, file))) : files
-    return wanted.some(path => exists(path)) ? [] : wanted
+    return { missing: wanted.some(path => exists(path)) ? [] : wanted, reported: false }
+  }
+  /**
+   * The paths a worker's `report.json` says it changed and that are not on disk, or undefined when it wrote no such file:
+   * a relative path is read against the Ticket's own directory, which is the worker's working directory.
+   */
+  private claimed(ticket: Ticket, exists: (path: string) => boolean): string[] | undefined {
+    const files = this.options.artifacts?.(ticket)?.changedFiles
+    if (!files?.length) return undefined
+    const directory = ticket.execution?.directory
+    const paths = files.map(path => directory && !isAbsolute(path) ? join(directory, path) : path)
+    return paths.filter(path => !exists(path))
   }
   /** Tells the conversation the work came from that the report claims files the host cannot see. */
   private warnUnproduced(ticket: Ticket, missing: readonly string[]): void {
@@ -426,9 +440,14 @@ export class Tickets extends EnginePart {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) return
     const stopping = ticket.assignments.filter(assignment => assignment.state !== 'ended')
-    // A worker's report is its own account of the work; the files a request asked for are the one part of it the host can see.
-    const missing = by === 'executor' && (outcome === 'completed' || outcome === 'merged') ? this.unproduced(ticket) : []
-    const claimed = missing.length ? `${outcome}, but ${missing.join(', ')} ${missing.length === 1 ? 'was' : 'were'} not written` : undefined
+    // A worker's report is its own account of the work; the files it says it changed, and the files a request asked for,
+    // are the part of it the host can see.
+    const product = by === 'executor' && (outcome === 'completed' || outcome === 'merged') ? this.unproduced(ticket) : { missing: [], reported: false }
+    const missing = product.missing
+    const claimed = missing.length
+      ? `${outcome}, but ${missing.join(', ')} ${missing.length === 1 ? 'was' : 'were'} not written`
+        + (product.reported ? ', which its report.json names' : '')
+      : undefined
     const why = claimed ? { reason: claimed } : reason && reason !== outcome ? { reason } : {}
     const until = readUntil(ticket)
     const waiting = this.triggersOf(ticket, ticket.undelivered)
