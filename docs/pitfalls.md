@@ -401,3 +401,25 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 **判据**：怀疑 `taskKind` 错了，先读 `prompts/admission.md` 第 25-28 行对四种 kind 的定义，再对齐工单实际产物。不要按"文件名/动词"直觉判断——同一段提示词第 28 行就写了「Judge task_kind from what the work produces, not from the words used」。
 
 **这次没有改代码**：改动会让"建文件"走 `kimi-k2.7-code`，那条路由是给改源码用的，用在一个写 7 字节文件的任务上反而更贵更慢。
+
+## 38. 工单在跑的时候，宿主自己的 process.env 也被换成了 worker 环境
+
+`src/infra/environment.ts:142` 的 `applyEnvironment` 在 setup 时把 worker 环境写进**宿主进程自己的 `process.env`**，并保持到宿主结束（全仓只有一个调用点：`src/app/setup.ts:92`）。所以宿主一旦起来，它派生的一切都带着这套环境——包括操作者自己的工具调用。
+
+2026-11-04 08:52 实测（一条工单在跑时，从 DSH 里起的 pwsh）：
+
+| 观察点 | 值 |
+|---|---|
+| `$env:PATH` 第一段 | `E:\dsh\state\superagent\worker-bin` |
+| `$env:GIT_CONFIG_GLOBAL` | `E:\dsh\state\superagent\worker-gitconfig` |
+| `git config --global user.name` | 空（worker gitconfig 里有 `useConfigOnly = true`） |
+| `Get-Command gh` | `...\worker-bin\gh.cmd` |
+| `gh api user --jq .login` | `HYM0201-agent` |
+
+后果三条：① 在 DSH 里跑 `git commit` 不带显式 `-c user.name` 会因 `useConfigOnly` 直接失败；② 操作者的 `gh` 调用实际走的是 agent 账号；③ 被 `blockedCommands` 挡掉的命令名，在操作者自己的 shell 里也会命中拒绝 shim。
+
+**它顺带弄红了两条测试**：`tests/runtime.spec.ts` 的两条 restore 用例原本断言 `GIT_CONFIG_GLOBAL` 恢复后 `toBeUndefined()`。宿主在跑工单时，测试进程继承到的基线本来就不是 undefined，于是从 08:49 那次全量开始红。08:15 那次是绿的——代码没变，环境变了。
+
+**修法**：断言改成「这次运行设的值不在了」（`not.toBe(workerGitConfig(directory))`）。它守的是「stop 有没有还原」这个真回归；断言绝对值等于 undefined 守的是机器状态，不是代码行为。
+
+**判断方式**：在测试里断言「某个环境变量等于某个绝对状态」之前，先问它是不是这个进程自己设的。宿主、CI、别的工具都可能先把环境改了。要断言的是「我设的没了」，不是「世界上没有」。

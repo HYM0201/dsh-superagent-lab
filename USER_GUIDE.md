@@ -213,7 +213,7 @@ DSH Superagent 不是「更强的单会话」，而是**给 DSH 加了一层「�
 
 **④ 真实运行的过滤比例**
 
-本机库中 41 条 `Decision`：`ignore` 25、`accept` 15、`unavailable` 1。也就是说**六成的消息被挡下来了**，包括：
+截至 2026-11-04 00:50Z，本机库中 45 条 `Decision`：`ignore` 28、`accept` 16、`unavailable` 1。也就是说**六成多的消息被挡下来了**（28/45）。这组数字会随使用变化，判断比例时以库里当时的计数为准，不要引用本文的某一版快照。被挡下来的典型包括：
 
 - 「你什么都不要回答，一个字都别回，我只是建立新会话」→ `ignore`，理由 `said`：`Person explicitly asked for no reply`
 - 重复 requeue 已完成的工单 → `ignore`，理由 `said`：`Requeued duplicate of work already completed: ticket 626db857 created H:\study\ok5.txt`
@@ -337,7 +337,31 @@ content-type: application/json
 | **新会话先绑后不发** | 绑定新会话前先清空它的历史，否则历史消息会被重放成 Trigger（游标从 0 起） | 实测：建会话时发的一句「你不要回答」被读成 Trigger，判 `ignore` 才没出事 |
 | **软约束要放在系统提示** | 若某个会话只该「转交」不该「干活」，把规则写进该目录的 `AGENTS.md`，而不是发一句聊天 | `AGENTS.md` 在会话启动时进系统提示，早于任何注入；聊天消息要等 Eval 跑完（本机实测 2.5 秒 vs 13 秒） |
 
-### 5.5 出事时查哪里
+### 5.5 你会遇到的环境副作用：worker 环境会漏进你自己的工具
+
+`src/infra/environment.ts:142` 的 `applyEnvironment` 在宿主启动时把 worker 环境写进**宿主进程自己的 `process.env`**，并保持到宿主结束（全仓只有一个调用点 `src/app/setup.ts:92`）。所以宿主起来之后，它派生的一切——包括你在里面跑的 `git`、`gh`、任何脚本——都带着这套环境。
+
+工单在跑时，从 DSH 里实测（2026-11-04 08:52）：
+
+| 变量 / 命令 | 你看到的值 |
+|---|---|
+| `PATH` 第一段 | `E:\dsh\state\superagent\worker-bin` |
+| `GIT_CONFIG_GLOBAL` | `E:\dsh\state\superagent\worker-gitconfig` |
+| `git config --global user.name` | 空（worker gitconfig 里有 `useConfigOnly = true`） |
+| `Get-Command gh` | `...\worker-bin\gh.cmd` |
+| `gh api user --jq .login` | `HYM0201-agent` |
+
+三条实际后果，都要提前知道：
+
+1. **在 DSH 里提交代码必须显式指定身份**：用 `git -c user.name=… -c user.email=… commit`，否则 `useConfigOnly` 会让它直接失败。这不是仓库坏了。
+2. **你的 `gh` 是 agent 账号**：想以自己身份操作，用绝对路径 `E:\Tools\GitHubCLI\bin\gh.exe`，并先清掉 `GH_CONFIG_DIR`。
+3. **命令黑名单对你也生效**：`blockedCommands` 里挡掉的命令名，在你自己的 shell 里也会命中拒绝 shim。
+
+这是设计取舍：worker 需要干净身份，而实现选了「在宿主进程上打一次补丁」而不是「每个子进程独立环境」。改它要动 setup 生命周期，不影响功能正确性，所以这里只记录、不改。
+
+顺带一个测试上的连带结论：正因为环境是宿主级的，`tests/runtime.spec.ts` 里那条「restore 之后 `GIT_CONFIG_GLOBAL` 应该是 `undefined`」的断言在宿主跑着工单时必然变红。正确断言是「这次运行设的值不在了」（`not.toBe(workerGitConfig(directory))`）——它守的是「stop 有没有还原」这个真回归；断言绝对值为 `undefined` 守的是机器状态，不是代码行为。详见 `docs/pitfalls.md` §38。
+
+### 5.6 出事时查哪里
 
 | 现象 | 查 |
 |---|---|

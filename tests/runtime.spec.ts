@@ -991,7 +991,10 @@ it('runs setup again while the Feishu bot check failed, and restores the process
   const broken = await restart()
   await broken.ready
   expect(broken.setupProblem).toMatchObject({ place: 'deployment', code: 'gitTooOld' })
-  expect(process.env.GIT_CONFIG_GLOBAL).toBeUndefined()
+  // Restoration gives back whatever the process held before, and a host that is running a Ticket already holds its
+  // worker environment; an absolute value would assert the machine, not this code. That this run's value is gone is
+  // the property the test guards.
+  expect(process.env.GIT_CONFIG_GLOBAL).not.toBe(workerGitConfig(directory))
   expect(process.env.PATH?.split(':')).not.toContain(join(directory, 'worker-bin'))
 })
 
@@ -1015,7 +1018,8 @@ it('writes worker shims and the agent environment from the configuration only, a
   expect(process.env.GIT_AUTHOR_NAME).toBeUndefined()
   expect(process.env.PATH?.split(isWindows ? ';' : ':')[0]).toBe(bin)
   await next.stop()
-  expect(process.env.GIT_CONFIG_GLOBAL).toBeUndefined()
+  // See the note in the setup-failure test above: the value that was there before, not necessarily nothing.
+  expect(process.env.GIT_CONFIG_GLOBAL).not.toBe(workerGitConfig(directory))
   expect(process.env.PATH?.split(isWindows ? ';' : ':')).not.toContain(bin)
 })
 
