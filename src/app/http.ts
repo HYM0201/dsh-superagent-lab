@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
+import { usageView } from './usage.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ModelWatch } from './model-watch.ts'
 import type { ProgressEntry } from './progress-watch.ts'
@@ -259,6 +260,7 @@ function routes(runtime: HttpHost): Routes {
     'POST setup/check': () => { runtime.checkSetup(); return { restarting: true } },
     'GET models': () => runtime.models(),
     // Read-only: diagnoses are advice, and this route cannot change a Ticket's Report, Attention or state.
+    'GET usage': () => usageView(store),
     'GET watchdog': ({ query }) => runtime.watchdogView(WatchdogQuery.parse(query ?? {})),
     // What is new rather than what is true: the layer a poll loop reads to decide whether to tell a person.
     'GET watchdog/notices': ({ query }) => runtime.watchdogNotices(WatchdogQuery.parse(query ?? {})),

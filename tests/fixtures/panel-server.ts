@@ -298,6 +298,8 @@ const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET state': { answer: stateView },
   'GET overview': { answer: overviewView },
+  'GET usage': { answer: () => ({ recorded: { tokens: false, note: 'no token counts' },
+    totals: { tickets: 0, assignments: 0, timeMs: 0, completed: 0, failed: 0 }, providers: [], kinds: [], recent: [] }) },
   'GET search': { query: ['q'], answer: async ({ query }) => {
     const q = query.q ?? ''
     await server.searching?.(q)

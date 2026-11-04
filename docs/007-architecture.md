@@ -423,6 +423,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Test | Covers |
 | --- | --- |
+| `src/app/usage.ts` | What the Tickets recorded about the work they caused, grouped by provider and kind; says plainly that token counts are not recorded |
+| `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/artifacts.spec.ts` | The eport.json a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
