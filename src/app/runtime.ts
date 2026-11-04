@@ -40,6 +40,7 @@ import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { dshSessions } from '../sources/dsh.ts'
 import { Schedule } from './schedule.ts'
+import { commentOnIssue } from './github-write.ts'
 import { eventNotice, followupNotice } from './notices.ts'
 import { announcedNotices, evalNotice, type EvalNoticeHost } from './eval-notice.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
@@ -278,7 +279,9 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() },
+      comment: writeback => commentOnIssue(runtime.context({ kind: 'github', health: [] }), writeback),
+      models: () => this.ctx.sessionController.modelCatalog(),
       modelsWatch: saved => watchModels(saved, this.modelCatalog), watchdogView: query => this.watchdogView(query), watchdogNotices: query => this.watchdogNotices(query) }
   }
   /**

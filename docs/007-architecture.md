@@ -322,6 +322,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
 | `src/app/usage.ts` | `usageView`: what the Tickets recorded about the work they caused, grouped by the provider and model that ran it and by kind, with wall time and outcomes; the store keeps no token counts and the view says so |
 | `src/app/artifacts.ts` | `readArtifacts`: the `report.json` a worker leaves in its Ticket's directory, read when the Ticket ends so a report names files, commands and tests the host can check |
+| `src/app/github-write.ts` | `commentOnIssue`: one comment on an Issue or pull request under the deployment's account, found again by its marker so a retry reports a repeat instead of posting twice |
 | `src/app/store.ts` | The Store, and `Receipt`, a message of the outbox |
 | `src/app/store-read.ts` | `storeReads`: the Store's read queries for the views, the tools and the Sources' polls, which never write |
 | `src/app/migration.ts` | The schema 11 migration: one step from schema 10 that writes every stored record in its current shape |
@@ -429,6 +430,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again that day, again the next day, never when disabled or unbound, and names the same Trigger for the same day |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
+| `tests/github-write.spec.ts` | A writeback comments with a marker, reports a repeat rather than posting twice, posts again when the marker is somebody else's, and refuses a bad number, empty or oversized text |
 | `tests/artifacts.spec.ts` | The `report.json` a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |

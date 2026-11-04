@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
 import { usageView } from './usage.ts'
+
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ModelWatch } from './model-watch.ts'
 import type { ProgressEntry } from './progress-watch.ts'
@@ -32,6 +33,8 @@ import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
 
+/** A writeback request: which Issue or pull request, and the text to comment. */
+const GithubComment = z.object({ number: z.number().int().positive(), text: z.string().trim().min(1) })
 export interface HttpHost {
   readonly store: Store
   /** Feishu message links resolved since startup, used by search to match AppLink URLs. */
@@ -45,6 +48,8 @@ export interface HttpHost {
   readonly health: Record<string, Health>
   readonly machine: Machine
   readonly masterId: string
+  /** Comments on a GitHub Issue or pull request as the deployment's account, at most once. */
+  readonly comment: (writeback: { number: number; text: string }) => Promise<'sent' | 'repeated'>
   /** Resolves once startup finishes or setup determines what is still missing. */
   readonly ready: Promise<void>
   /** Resolved deployment; throws if read while waiting for setup (`!configured()`). */
@@ -229,6 +234,8 @@ function routes(runtime: HttpHost): Routes {
       const removed = runtime.engine.unsubscribe(params.key)
       return { removed, thread: params.key, context_delivery: await runtime.sessions.delivery(`subscription:${params.key}`) }
     },
+    // Writing back to GitHub goes through the host so the route holds no credentials and no account name of its own.
+    'POST github/comment': async ({ body }) => ({ status: await runtime.comment(GithubComment.parse(await body())) }),
     'POST triggers/:id/requeue': ({ params }) => {
       const queued = runtime.engine.reevaluate(params.id)
       runtime.requestPass()
