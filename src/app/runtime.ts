@@ -25,7 +25,7 @@ import type { SetupProblem } from '../setup.ts'
 import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
-import { assessModelFn, assessPrompt, parseAssessment } from './assess-model.ts'
+import { askAssessment, assessModelFn } from './assess-model.ts'
 import { KV } from '../kv.ts'
 import { Store } from './store.ts'
 import { evalsHealth } from './views/overview.ts'
@@ -165,7 +165,7 @@ export class Runtime extends Service implements SourceHost {
           const rules = current.policy.rules.filter(rule => rule.enabled)
             .map(rule => ({ id: rule.id, name: rule.name, instruction: rule.instruction }))
           const ask = assessModelFn(this.ctx, route)
-          return parseAssessment(await ask(assessPrompt(rules, candidate), AbortSignal.any([signal, AbortSignal.timeout(90_000)])))
+          return askAssessment(ask, rules, candidate, AbortSignal.any([signal, AbortSignal.timeout(90_000)]))
         } })
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() })
       const { assessor, executor } = this

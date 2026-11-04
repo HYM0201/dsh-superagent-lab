@@ -70,6 +70,32 @@ export function parseAssessment(text: string): ReturnType<typeof AssessmentSchem
 }
 
 /**
+ * Asks once, and once more when the answer is not a JSON object.
+ *
+ * A model that answers in prose has still read the message and the rules, so repeating the shape costs one call and
+ * saves the Eval; the second answer is parsed exactly as strictly as the first.
+ * @param ask - the model call for the configured route.
+ * @param rules - every enabled rule, which the answer must judge exactly once each.
+ * @param candidate - the evaluation being decided.
+ * @param signal - the deadline of the whole judgement.
+ */
+export async function askAssessment(
+  ask: (prompt: string, signal: AbortSignal) => Promise<string>,
+  rules: readonly AssessRule[],
+  candidate: Candidate,
+  signal: AbortSignal,
+): Promise<ReturnType<typeof AssessmentSchema.parse>> {
+  const prompt = assessPrompt(rules, candidate)
+  const first = await ask(prompt, signal)
+  try {
+    return parseAssessment(first)
+  } catch {
+    const second = await ask(`${prompt}\n\nThe answer above was not that JSON object. Return the JSON object and nothing else.`, signal)
+    return parseAssessment(second)
+  }
+}
+
+/**
  * Builds the call for one configured route.
  * @param ctx - the plugin context, whose `llm` service owns provider dispatch.
  * @param route - the provider and model to ask.

@@ -1,6 +1,6 @@
 /** The judgement call that decides an Eval when the main Session does not answer its card. */
 import { expect, it } from 'vitest'
-import { assessPrompt, parseAssessment } from '../src/app/assess-model.ts'
+import { askAssessment, assessPrompt, parseAssessment } from '../src/app/assess-model.ts'
 import type { Candidate } from '../src/core/index.ts'
 
 const rules = [
@@ -42,4 +42,34 @@ it('refuses an answer with no object, and one the schema rejects', () => {
   expect(() => parseAssessment('I cannot judge this.')).toThrow('no JSON object')
   // A decision with no direction is not an assessment the host can act on.
   expect(() => parseAssessment('{"decision":"ignore","rule_assessments":[],"title":"t","scope":"s","reason":"r"}')).toThrow()
+})
+const verdict = {
+  decision: 'accept',
+  rule_assessments: [{ rule_id: 'task', matched: true, reason: 'names a file to create' },
+    { rule_id: 'maintenance', matched: false, reason: 'not a fix' }],
+  direction: { implementation_requested: true, target_basis: 'specified', requires_design_decision: false, evidence: 'the path and the content' },
+  title: 'Create ok.txt', scope: 'Create H:\\study\\ok.txt', worktree_name: 'create-ok-txt',
+  task_kind: 'ops', intent_evidence: '在 H:\\study 建 ok.txt', acknowledgement: '收到：会在 H:\\study 建 ok.txt。', reason: 'A clear request',
+}
+
+it('asks again when the first answer is prose, and reads the second one', async () => {
+  const asked: string[] = []
+  const ask = async (prompt: string): Promise<string> => {
+    asked.push(prompt)
+    return asked.length === 1 ? 'This looks like a clear request to me.' : JSON.stringify(verdict)
+  }
+  const result = await askAssessment(ask, rules, candidate, new AbortController().signal)
+  expect(result.decision).toBe('accept')
+  expect(asked).toHaveLength(2)
+  expect(asked[1]).toContain('Return the JSON object and nothing else.')
+})
+
+it('gives up after the second answer, so a model that never answers costs two calls and no verdict', async () => {
+  let calls = 0
+  const ask = async (): Promise<string> => {
+    calls += 1
+    return 'still prose'
+  }
+  await expect(askAssessment(ask, rules, candidate, new AbortController().signal)).rejects.toThrow('no JSON object')
+  expect(calls).toBe(2)
 })

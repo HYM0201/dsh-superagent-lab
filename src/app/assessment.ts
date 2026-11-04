@@ -161,13 +161,20 @@ export class MasterAssessor implements Assessor {
   private async fallback(evalId: string, triggerId: string): Promise<void> {
     this.timers.delete(evalId)
     const judge = this.host.judge
-    const candidate = this.host.engine.candidate(triggerId)
-    if (!judge || candidate?.evalId !== evalId) return
+    if (!judge) return
     try {
+      // Inside the try: a timer can outlive the store it was armed against, and a rejection here would surface as an
+      // unhandled one in whatever process the timer happened to fire in.
+      const candidate = this.host.engine.candidate(triggerId)
+      if (candidate?.evalId !== evalId) return
       const result = await judge(candidate, this.controller.signal)
       if (this.host.engine.candidate(triggerId)?.evalId !== evalId) return
       await this.decide(triggerId, result)
-    } catch { /* Left to the Session and to the Eval's own deadline. */ }
+    } catch (error) {
+      // Left to the Session and to the Eval's own deadline, but never silently: a fallback that fails on every Eval looks
+      // exactly like one that was never configured, and that is how it went unnoticed for a night.
+      console.error('[dsh-superagent] the judgement call failed; the Eval is left to its own deadline', error)
+    }
   }
   /** Whether `evalId` is still the active evaluation for `trigger`. */
   private live(evalId: string, trigger: Trigger): boolean { return this.host.engine.candidate(trigger.id)?.evalId === evalId }
