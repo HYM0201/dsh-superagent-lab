@@ -457,9 +457,9 @@
   <table>
     <tr><th style="width:30%">问题</th><th style="width:36%">实际表现</th><th>怎么绕</th></tr>
     <tr>
-      <td><b>同会话只跑一单</b></td>
-      <td>工单运行中，同会话新消息不经判定直接进这一单。实测第二条无关请求被吞进去，worker 只回了第二件，第一件的文件没写。<br><span class="small" style="color:#4a6b4f">本版部分已修</span>：「改成…／别做」会停掉当前单重判。</td>
-      <td>等上一单结束再发；或给不同用途开不同会话</td>
+      <td><b>同会话只跑一单</b><br><span class="small" style="color:#4a6b4f">本版已修</span></td>
+      <td>工单运行中，同会话新消息本会直接进这一单。现在两条措辞各有去处：「改成…／别做」停当前单重判；<code>另外：</code>／<code>新任务：</code> 开头另开一单，当前单不停也不接这条。</td>
+      <td>不带标记的「顺便…」仍会追加给当前单；要另起一件事就写标记词</td>
     </tr>
     <tr>
       <td><b>completed 不等于产物存在</b><br><span class="small" style="color:#4a6b4f">本版已修</span></td>
@@ -478,21 +478,30 @@
     </tr>
   </table>
 
-  <h3 style="margin-top:3.5mm">重要待办：无</h3>
-  <div class="sub" style="margin-bottom:3mm">下面七条是这一轮做掉的，每条都有测试、都在远端。</div>
+  <h3 style="margin-top:2.5mm">这一轮做完的十四件事</h3>
+  <div class="sub" style="margin-bottom:1.5mm">每条都有测试，且都验证过「删掉这个改动测试就会红」。</div>
 
-  <ul class="tight small" style="font-size:8pt;line-height:1.38">
-    <li><b>收尾核对产物</b>（<code>4c9220d</code>）：结束前按原话里的路径核对磁盘，缺了就写进 <code>ended.reason</code> 并发一条提示。</li>
-    <li><b>按 <code>report.json</code> 对账</b>（<code>f583382</code>）：worker 交回 <code>changedFiles</code> 等四项，host 优先按清单核对，读不到才退回文字抽取。</li>
-    <li><b>判定可解释</b>（<code>5188d07</code>）：多了 <code>policyVersion</code>、<code>because</code>、<code>route</code>（候选与实际选中，能看出是否兜底）。</li>
-    <li><b>用量看得见</b>（<code>6f5f807</code>）：按模型聚合单数、墙钟、成败，并显式声明 token 没有记账。</li>
-    <li><b>纠正替换在跑的单</b>（<code>d3a86d9</code>）：说「改成…／别做」会停掉当前单按新请求重判；只有显式请求才算，访客停不了成员的单。</li>
-    <li><b>队列看得见</b>（<code>2610327</code>）：线程摘要多一个 <code>queue</code>，按到达顺序列出还在等判定的消息。</li>
-    <li><b>破坏性操作先要批准</b>（<code>2a96ad7</code>）：<code>rm -rf</code> / <code>git reset --hard</code> / <code>drop table</code> 会被挂起成「待批准」，说「批准」才开工。</li>
-  </ul>
+  <div style="columns:2;column-gap:6mm;font-size:7.1pt;line-height:1.26">
+      <ul class="tight" style="margin:0;padding-left:3.5mm">
+        <li><b>收尾核对产物</b>（<code>4c9220d</code>）结束前按原话里的路径核对磁盘，缺了写进 ended.reason 并提示。</li>
+        <li><b>按 report.json 对账</b>（<code>f583382</code>）优先按 worker 交回的 changedFiles 核对，读不到才退回文字抽取。</li>
+        <li><b>判定可解释</b>（<code>5188d07</code>）加了 policyVersion、because、route，能看出是否兜底。</li>
+        <li><b>用量看得见</b>（<code>6f5f807</code>）按模型聚合单数、墙钟、成败；token 未记账已声明。</li>
+        <li><b>纠正替换在跑的单</b>（<code>d3a86d9</code>）「改成…／别做」停当前单重判；访客停不了成员的单。</li>
+        <li><b>队列看得见</b>（<code>2610327</code>）线程摘要多一个 queue，按到达顺序列等判定的消息。</li>
+        <li><b>破坏性操作先批准</b>（<code>2a96ad7</code>）rm -rf／git reset --hard／drop table 挂起，说「批准」才开工。</li>
+        <li><b>丢了会话就补上次的账</b>（<code>37dd471</code>）重启后首条消息带上上一轮报了什么，不假装没事。</li>
+        <li><b>说了没做完就照说</b>（<code>1c77cac</code>）report.json 的 skipped 进结束原因，并提示「说继续」。</li>
+        <li><b>定时开单</b>（<code>bacb0f1</code>）policy.schedule 写 HH:MM 与一句话，到点自动变成 Trigger。</li>
+        <li><b>GitHub 主动回写</b>（<code>a4cbe93</code>）POST github/comment，带幂等标记，重复调用不会刷两遍。</li>
+        <li><b>按措辞另开一单</b>（<code>8861717</code>）另外：／新任务：／separately: 开头另起一张单。</li>
+        <li><b>说出运行期间收到几条</b>（<code>8861717</code>）结束 notice 数已投递给 worker 的人的消息。</li>
+        <li><b>可安装</b>（<code>33d73a9</code>）版本 0.2.0，009-install.md 与打包白名单对齐。</li>
+      </ul>
+  </div>
 
-  <div class="callout warn" style="margin-top:2mm;padding-top:2.5mm;padding-bottom:2.5mm">
-    还没做的那条：运行中的工单仍会吞掉同会话后续消息（「纠正」除外）。改它要动 intake 归属判定，属设计变更，所以配了规避——一个会话只跑一单。依据见 <code>docs/pitfalls.md</code> §38–§42。
+  <div class="callout warn" style="margin-top:1.5mm;padding-top:2mm;padding-bottom:2mm;font-size:8pt">
+    还没做的：工单 DAG（要子任务与依赖调度，无真实场景）；<code>gh</code> 与命令黑名单仍全宿主。见 <code>pitfalls.md</code> §38–§45。
   </div>
 
   <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">09</div>
