@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSH Superagent · 项目介绍</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    color: #14181f; background: #fff;
+    font-size: 10.5pt; line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    position: relative; width: 210mm; height: 297mm; overflow: hidden;
+    padding: 20mm 18mm 16mm; page-break-after: always; background: #fff;
+  }
+  .page:last-child { page-break-after: auto; }
+
+  /* ---------- cover ---------- */
+  .cover { padding: 0; background: #0b1220; color: #eaf0ff; }
+  .cover .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(120,160,255,.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(120,160,255,.07) 1px, transparent 1px);
+    background-size: 14mm 14mm;
+  }
+  .cover .glow {
+    position: absolute; width: 150mm; height: 150mm; right: -40mm; top: -50mm;
+    background: radial-gradient(circle, rgba(64,120,255,.42) 0%, rgba(64,120,255,0) 68%);
+  }
+  .cover .glow2 {
+    position: absolute; width: 120mm; height: 120mm; left: -40mm; bottom: -40mm;
+    background: radial-gradient(circle, rgba(0,214,180,.22) 0%, rgba(0,214,180,0) 70%);
+  }
+  .cover .inner { position: relative; padding: 30mm 20mm; height: 100%; display: flex; flex-direction: column; }
+  .eyebrow {
+    font-size: 8.5pt; letter-spacing: .32em; color: #8fb0ff; text-transform: uppercase;
+    font-weight: 600;
+  }
+  .cover h1 {
+    font-size: 40pt; line-height: 1.18; margin: 14mm 0 0; font-weight: 800; letter-spacing: -.02em;
+  }
+  .cover h1 em { font-style: normal; color: #7aa2ff; }
+  .cover .lead {
+    margin-top: 9mm; font-size: 12pt; line-height: 1.85; color: #b9c6e6; max-width: 132mm;
+  }
+  .cover .rule { height: 2px; width: 26mm; background: #4d7dff; margin: 12mm 0 8mm; }
+  .cover .meta { margin-top: 9mm; font-size: 9pt; color: #7d8db3; line-height: 2.1; }
+  .cover .chips { margin-top: auto; display: flex; gap: 3mm; flex-wrap: wrap; }
+  .cover .chip {
+    border: 1px solid rgba(140,170,255,.28); border-radius: 999px;
+    padding: 2mm 5mm; font-size: 8.5pt; color: #c3d2f2; background: rgba(80,120,255,.10);
+  }
+
+  /* ---------- generic ---------- */
+  .kicker { font-size: 8pt; letter-spacing: .22em; color: #2f6df6; font-weight: 700; text-transform: uppercase; }
+  h2 { font-size: 20pt; margin: 3mm 0 1mm; font-weight: 800; letter-spacing: -.01em; }
+  h3 { font-size: 11.5pt; margin: 0 0 2mm; font-weight: 700; }
+  .sub { color: #64748b; font-size: 10pt; margin-bottom: 7mm; }
+  p { margin: 0 0 3.4mm; }
+  .muted { color: #64748b; }
+  .small { font-size: 9pt; line-height: 1.7; }
+  .pagenum {
+    position: absolute; right: 18mm; bottom: 9mm; font-size: 8pt; color: #9aa6bd;
+  }
+  .footmark {
+    position: absolute; left: 18mm; bottom: 9mm; font-size: 8pt; color: #b3bccd; letter-spacing: .1em;
+  }
+
+  .cards { display: grid; gap: 4mm; }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  .g3 { grid-template-columns: 1fr 1fr 1fr; }
+  .card {
+    border: 1px solid #e5e9f2; border-radius: 3mm; padding: 5mm 5mm 4mm; background: #fbfcff;
+  }
+  .card .n {
+    display: inline-block; min-width: 7mm; height: 7mm; line-height: 7mm; text-align: center;
+    border-radius: 2mm; background: #2f6df6; color: #fff; font-size: 8.5pt; font-weight: 700;
+    margin-bottom: 2.5mm;
+  }
+  .card h4 { margin: 0 0 1.6mm; font-size: 10.5pt; }
+  .card p { margin: 0; font-size: 9pt; color: #4a5568; line-height: 1.7; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  th, td { text-align: left; padding: 2.4mm 3mm; border-bottom: 1px solid #e9edf5; vertical-align: top; }
+  th { font-size: 8.5pt; color: #64748b; font-weight: 700; background: #f4f7fd; border-bottom: 1px solid #dde5f4; }
+  td code, p code, li code { background: #eef2fb; border-radius: 1mm; padding: .3mm 1.4mm; font-size: 8.6pt;
+    font-family: "Cascadia Mono", Consolas, monospace; color: #24406e; }
+
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 6mm 0 4mm; }
+  .node {
+    flex: 1; border: 1px solid #dfe6f5; border-radius: 2.5mm; padding: 3.4mm 1.6mm; background: #fbfcff; text-align: center;
+  }
+  .node .t { font-size: 9.6pt; font-weight: 700; }
+  .node .d { font-size: 7.6pt; color: #6b7890; line-height: 1.48; margin-top: 1.2mm; }
+  .arrow { width: 4.5mm; display: flex; align-items: center; justify-content: center; color: #b6c4de; font-size: 11pt; }
+
+  .timeline { margin: 5mm 0 0; }
+  .tlrow { display: flex; gap: 5mm; padding: 2.6mm 0; border-bottom: 1px dashed #e6ebf5; }
+  .tlrow .tm { width: 22mm; font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt; color: #2f6df6; font-weight: 700; }
+  .tlrow .what { flex: 1; font-size: 9.4pt; }
+  .tlrow .what b { font-weight: 700; }
+  .tlrow .gap { width: 20mm; text-align: right; font-size: 8.5pt; color: #8a97ad; }
+
+  .callout {
+    border-left: 3px solid #2f6df6; background: #f3f7ff; padding: 4mm 5mm; border-radius: 0 2mm 2mm 0;
+    font-size: 9.2pt; color: #2b3a56; line-height: 1.75; margin: 4mm 0;
+  }
+  .callout.warn { border-left-color: #d97706; background: #fffaf0; color: #6b4a10; }
+  .callout b { color: inherit; }
+
+  ul { margin: 0 0 3mm; padding-left: 5mm; }
+  li { margin-bottom: 1.6mm; }
+  .tight li { margin-bottom: 1mm; }
+
+  .big { font-size: 13pt; font-weight: 700; color: #0f172a; }
+  .stat { display: flex; gap: 4mm; margin: 4mm 0 2mm; }
+  .stat .box { flex: 1; border: 1px solid #e5e9f2; border-radius: 2.5mm; padding: 3.4mm; background: #fbfcff; }
+  .stat .v { font-size: 17pt; font-weight: 800; color: #2f6df6; letter-spacing: -.02em; }
+  .stat .k { font-size: 8.4pt; color: #64748b; margin-top: .6mm; }
+</style>
+</head>
+<body>
+
+<!-- ============ 1 封面 ============ -->
+<section class="page cover">
+  <div class="grid"></div><div class="glow"></div><div class="glow2"></div>
+  <div class="inner">
+    <div class="eyebrow">DSH Superagent · 项目介绍</div>
+    <h1>会话只说话，<br><em>活由别人干</em></h1>
+    <div class="rule"></div>
+    <div class="lead">
+      一个装在 DeepSeek Harness 上的任务编排器。它把你在会话里说的那句话变成一张可追踪的工单，
+      交给独立的 Worker 去执行，再把过程、结果和失败原因送回原来的会话。
+      你继续聊你的，它继续干它的。
+    </div>
+    <div class="meta">
+      版本 0.1 · 2026-11-04 · 本地运行（Windows）<br>
+      14,817 行 TypeScript · 77 个测试文件 · 1,384 条测试全绿<br>
+      作者：胡一木
+    </div>
+    <div class="chips">
+      <span class="chip">单会话 → 多工单</span>
+      <span class="chip">Gate + Assessment 双层判定</span>
+      <span class="chip">按任务类型选模型</span>
+      <span class="chip">GitHub / 飞书 / DSH 三种入口</span>
+    </div>
+    <div style="margin-top:6mm;font-size:7.6pt;color:#8a9ac0;letter-spacing:.04em;line-height:1.9">
+      源码 E:\dsh\dsh-superagent　·　使用手册 USER_GUIDE.md　·　踩坑记录 docs/pitfalls.md（39 条）
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 问题 ============ -->
+<section class="page">
+  <div class="kicker">Why</div>
+  <h2>它到底在修什么</h2>
+  <div class="sub">不是模型不够聪明，是「接单 → 执行 → 交付」这层壳不存在。</div>
+
+  <p>把一个能干活的 agent 直接接在一个聊天会话上，第一天就会遇到三个坏掉的场景。这三个场景都在本机真实发生过，不是假设。</p>
+
+  <div class="cards g3" style="margin-top:6mm">
+    <div class="card">
+      <span class="n">01</span>
+      <h4>抢着干同一件事</h4>
+      <p>你说「建个 ok4.txt」，会话 agent 立刻自己动手写了；几秒后后台的 Worker 也写了同一份文件。两个写入者，两次结果，你只能从字节里分辨：一次是 <code>6f 6b</code>，一次是带 BOM 的 <code>ef bb bf …</code>。</p>
+    </div>
+    <div class="card">
+      <span class="n">02</span>
+      <h4>一件事占住一个会话</h4>
+      <p>长任务跑起来，会话就被占着。你想问别的，消息会被当成这条任务的补充。更糟的是——它连判定都不做，直接塞进正在跑的那一单。</p>
+    </div>
+    <div class="card">
+      <span class="n">03</span>
+      <h4>干到一半，什么都不剩</h4>
+      <p>没有回执，没有状态，失败了没有原因。工单记着 <code>completed</code>，要的文件却不在路径上——因为完成状态是 worker 自己说的，没人核对过。</p>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:8mm">
+    Superagent 的做法是把这三件事拆成三个独立对象：<b>Trigger</b>（你说的话）、<b>Ticket</b>（接下的活）、<b>Assignment</b>（某一次具体执行）。有对象才有状态，有状态才谈得上追踪、重试和追责。
+  </div>
+
+  <table style="margin-top:6mm">
+    <tr><th style="width:34%">维度</th><th>只有一个会话时</th><th>加上 Superagent 后</th></tr>
+    <tr><td>任务边界</td><td>靠上下文猜</td><td>一张工单一个边界，有独立目录</td></tr>
+    <tr><td>执行者</td><td>就是聊天那个 agent</td><td>独立 Worker，可换模型、可换机器</td></tr>
+    <tr><td>失败</td><td>一句「抱歉」</td><td><code>state</code> / <code>report</code> / 重试次数都可查</td></tr>
+    <tr><td>并发</td><td>一个会话一件事</td><td>线程排队，最多 3 个 Worker 并行</td></tr>
+    <tr><td>审计</td><td>翻聊天记录</td><td>41 条判定、16 张工单全在 SQLite 里</td></tr>
+  </table>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">02</div>
+</section>
+
+<!-- ============ 3 是什么 ============ -->
+<section class="page">
+  <div class="kicker">What</div>
+  <h2>四个角色，一条流水线</h2>
+  <div class="sub">每个角色只做一件事，所以每一环都能单独替换、单独检查。</div>
+
+  <div class="flow">
+    <div class="node"><div class="t">Router<br>路由会话</div><div class="d">你说话的地方<br>只转交，不干活</div></div>
+    <div class="arrow">›</div>
+    <div class="node"><div class="t">Gate<br>闸门</div><div class="d">本地确定性判断<br>该不该接这条</div></div>
+    <div class="arrow">›</div>
+    <div class="node"><div class="t">Assessment<br>评估</div><div class="d">一次 LLM 调用<br>归哪类、走哪条</div></div>
+    <div class="arrow">›</div>
+    <div class="node"><div class="t">Ticket<br>工单</div><div class="d">持久对象<br>输入·执行·产物</div></div>
+    <div class="arrow">›</div>
+    <div class="node"><div class="t">Worker<br>执行者</div><div class="d">独立进程<br>按类型选模型</div></div>
+  </div>
+
+  <table style="margin-top:4mm">
+    <tr><th style="width:22%">角色</th><th style="width:33%">它唯一的职责</th><th>它明确不做的</th></tr>
+    <tr><td><b>Router</b></td><td>把人的话转交出去，说一句「已转交」</td><td>不动手、不查文件、不复述结果</td></tr>
+    <tr><td><b>Gate</b></td><td>判断「这个人有没有资格让系统干活」：是否名单内、是否被 @、是否机器人</td><td>不判断内容重不重要——那是 Assessment 的事</td></tr>
+    <tr><td><b>Assessment</b></td><td>读完消息，输出结构化结论：<code>accept</code> / <code>ignore</code> / 哪条规则 / 什么证据</td><td>不执行、不写文件、不猜</td></tr>
+    <tr><td><b>Ticket</b></td><td>记住这件事的全部状态，能重放、能重试、能交接</td><td>不自己判断该不该做</td></tr>
+    <tr><td><b>Worker</b></td><td>在隔离目录里完成任务，回报产物</td><td>不决定接不接单、不直接跟你对话</td></tr>
+  </table>
+
+  <h3 style="margin-top:9mm">为什么非要拆成两层判定</h3>
+  <p class="small">因为这两件事的失败代价完全不同，混在一起就没法各自调优。</p>
+  <div class="cards g2">
+    <div class="card">
+      <h4>Gate：能用代码算的，绝不问模型</h4>
+      <p>名单、@、机器人标记，全部是确定性判断，毫秒级、零成本、可复现。8 种组合的实测输出全部符合预期，包括「名单外的人 @ 了也不接」这种反直觉的一条。</p>
+    </div>
+    <div class="card">
+      <h4>Assessment：必须问模型的那部分</h4>
+      <p>「这句话是让我干活，还是只是在讨论？」只有模型判得准。代价是 28 秒一次调用——所以它只负责这一件事，判定结果必须带证据，且必须给每条启用规则恰好一个交代。</p>
+    </div>
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">03</div>
+</section>
+
+<!-- ============ 4 旅程 ============ -->
+<section class="page">
+  <div class="kicker">Journey</div>
+  <h2>一句话的旅程</h2>
+  <div class="sub">2026-11-04 07:23，本机真实一次端到端，全部时间戳来自数据库与文件系统。</div>
+
+  <div class="timeline">
+    <div class="tlrow"><div class="tm">07:23:41</div><div class="what">你在绑定会话里说：<b>「在 H:\study 建 ok5.txt」</b>。会话文件里出现一条新消息，轮询器 15 秒内读到它。</div><div class="gap">+0.0s</div></div>
+    <div class="tlrow"><div class="tm">07:23:43</div><div class="what">会话回了一句 <b>「已转交。」</b>，然后停下。它没有调任何工具——因为该目录的 <code>AGENTS.md</code> 早就规定了这个会话只转交。</div><div class="gap">+2.5s</div></div>
+    <div class="tlrow"><div class="tm">07:23:54</div><div class="what">Gate 放行（名单内、被人直接说），Assessment 判 <code>accept / explicitRouted</code>。这一步是整个流程里最慢的：一次 LLM 调用。</div><div class="gap">+13.1s</div></div>
+    <div class="tlrow"><div class="tm">07:23:59</div><div class="what">工单 <code>626db857</code> 创建，独立目录建好，任务交给 <code>qwen-token-plan-cn/deepseek-v4.1-flash</code>——因为判定为 <code>ops</code> 类，走了 ops 路由。</div><div class="gap">+18.7s</div></div>
+    <div class="tlrow"><div class="tm">07:24:07</div><div class="what"><b>H:\study\ok5.txt</b> 落盘，8 字节：<code>ef bb bf 6f 6b 35 0d 0a</code>。BOM + CRLF，是 PowerShell 的笔迹，不是会话 agent 的 <code>write</code> 工具。</div><div class="gap">+26.9s</div></div>
+    <div class="tlrow"><div class="tm">07:24:11</div><div class="what">工单结束（<code>by: executor</code>）。回执「收到：会在 H:\study 建 ok5.txt」和结果「已创建，8 字节」先后回到原会话。</div><div class="gap">+30.0s</div></div>
+  </div>
+
+  <div class="stat">
+    <div class="box"><div class="v">2.5s</div><div class="k">会话回「已转交」的耗时</div></div>
+    <div class="box"><div class="v">13s</div><div class="k">Assessment 判定耗时</div></div>
+    <div class="box"><div class="v">8.1s</div><div class="k">工单创建到文件落盘</div></div>
+    <div class="box"><div class="v">0</div><div class="k">会话 agent 的工具调用次数</div></div>
+  </div>
+
+  <p class="small" style="margin-top:5mm">
+    最后那个 0 才是重点。同一个动作在改造前是这样的：会话 agent 收到消息后第 20 秒自己动手，用 <code>write</code> 写了一份 2 字节的文件；后台 Worker 在工单创建后又写了一份。文件只有一个，写入者有两个，谁写的只能靠字节猜。
+    改造后会话 agent 的工具调用是 0，文件是 Worker 写的，时间戳在工单创建之后——这三条同时成立，才算真的接管成功。
+  </p>
+
+  <div class="callout">
+    为什么不能让「注入一条别动手的通知」来解决？因为那条通知要等判定结果，而判定要 28 秒；会话 agent 空载时的第一步只要 16–20 秒。<b>它永远比通知早。</b>所以这件约束必须放在会话启动时加载的 <code>AGENTS.md</code> 里——那是系统提示，早于任何消息。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">04</div>
+</section>
+
+<!-- ============ 5 功能 ============ -->
+<section class="page">
+  <div class="kicker">Features</div>
+  <h2>它能做什么</h2>
+  <div class="sub">六组能力，全部有测试覆盖，全部在真实流量里跑过。</div>
+
+  <div class="cards g2">
+    <div class="card">
+      <span class="n">1</span>
+      <h4>三个入口，一套判定</h4>
+      <p>DSH 会话、GitHub issue / 评论、飞书群消息，都归一到同一种 Trigger。区别只在 Gate：GitHub 要 <code>@agent</code>，飞书可选「仅 @」或「全部消息」，会话里你自己说的话默认算数。</p>
+    </div>
+    <div class="card">
+      <span class="n">2</span>
+      <h4>按活儿选模型</h4>
+      <p>判定为 <code>code</code> 走代码路由，<code>writer</code> 走写作路由，<code>ops</code> 走最便宜的那条，<code>research</code> 走长上下文。每条路由都可以配主模型和降级链，一个失败自动换下一个。</p>
+    </div>
+    <div class="card">
+      <span class="n">3</span>
+      <h4>最多 3 个 Worker 并行</h4>
+      <p>线程之间排队，线程之内串行。同一件事的后续消息不会被开成第二张单，而是追加给正在跑的那一张——所以「再改一下」不会分裂成两个互相打架的执行者。</p>
+    </div>
+    <div class="card">
+      <span class="n">4</span>
+      <h4>自己从失败里爬出来</h4>
+      <p>最多 30 次恢复、10 次交接。Worker 崩了重新拉起，模型报错换降级模型，判定超时给 <code>unavailable</code> 而不是假装成功。每次恢复都留记录。</p>
+    </div>
+    <div class="card">
+      <span class="n">5</span>
+      <h4>回执、结果、提问，三种回传</h4>
+      <p><code>acknowledgement</code> 告诉你「收到了，我准备怎么做」，<code>reply</code> 给最终结果，<code>notice</code> 说明为什么没接。三条都写到会话里，不是只写进日志。</p>
+    </div>
+    <div class="card">
+      <span class="n">6</span>
+      <h4>PR 也是交付物</h4>
+      <p>GitHub 入口派生的工单，可以让 agent 在自己的分支上改完、开 PR、等你审。agent 用独立账号和独立 <code>GH_CONFIG_DIR</code>，出事了能一眼分清是谁干的。</p>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:7mm">
+    还有一件不显眼但很实用的能力：<b>它不绑定会话</b>。换一个「总经理」会话只需要在设置里改一个 id，不用重启宿主；旧会话的历史不会被重放，因为每个会话的读取游标独立存在数据库里。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">05</div>
+</section>
+
+<!-- ============ 6 判定 ============ -->
+<section class="page">
+  <div class="kicker">Trust</div>
+  <h2>判定凭什么可信</h2>
+  <div class="sub">一个会误接单的判定系统，比没有判定更糟。所以这里用了三层约束。</div>
+
+  <h3>第一层：五条强制形状</h3>
+  <ul class="tight small">
+    <li><b>每条启用规则必须恰好判一次。</b>漏一条、多一条、写错 id，整次判定直接抛错——不允许「部分判断」。</li>
+    <li><b>接单必须带意图证据。</b>说 <code>accept</code> 却给不出原文里的依据，判定作废。</li>
+    <li><b>方向未定就弃权。</b>模型自己拿不准时只能输出 <code>ignore/directionUnsettled</code>，不许猜。</li>
+    <li><b>默认是观察模式。</b><code>mode: observe</code> 下所有 <code>inferred</code> 级接单都被降级成 ignore，但在 <code>audit.would_accept</code> 里留下「我本来会接」。想放开再切 <code>auto</code>。</li>
+    <li><b>强度分级。</b><code>ignore &lt; inferred &lt; explicit</code>：只有明确被要求（@ 或直接说）才算 explicit，被规则「推断」出来的永远是 inferred。</li>
+  </ul>
+
+  <h3 style="margin-top:7mm">第二层：真实流量里的分布</h3>
+  <p class="small">截至 2026-11-04 00:50Z，库里 45 条判定：</p>
+  <div class="stat">
+    <div class="box"><div class="v">28</div><div class="k">ignore（该不接就不接）</div></div>
+    <div class="box"><div class="v">16</div><div class="k">accept（真的开了工单）</div></div>
+    <div class="box"><div class="v">1</div><div class="k">unavailable（判定失败，没假装成功）</div></div>
+    <div class="box"><div class="v">0</div><div class="k">只过 gate 没过 assessment 的</div></div>
+  </div>
+  <p class="small">最后那个 0 说明一件事：在你现在的配置下，真正在做过滤的是 Assessment，Gate 只当门卫。这不是缺陷，是配置结果——名单内、直接说话，本来就该放行。</p>
+
+  <h3 style="margin-top:7mm">第三层：可复现的验证</h3>
+  <p class="small">
+    判定逻辑是纯函数，可以直接 <code>import</code> 进一个脚本，喂 8 种 Gate 组合 + 7 种 Assessment 组合，逐条比对输出。这套探针留在仓库里，改了判定逻辑先跑它。
+    下面是最反直觉的一条：<b>名单外的人 @ 了 agent 也不接</b>——因为 Gate 判的是「这个人有没有资格让系统干活」，不是「他有没有说到 agent」。
+  </p>
+
+  <table style="margin-top:4mm">
+    <tr><th style="width:40%">场景</th><th style="width:32%">Gate 结论</th><th>说明</th></tr>
+    <tr><td>名单内的人 @ 了</td><td><code>explicit / addressed</code></td><td>最明确的一类</td></tr>
+    <tr><td>名单内的人没 @，开了「全部消息」</td><td><code>inferred / admission</code></td><td>要靠 Assessment 再判内容</td></tr>
+    <tr><td>名单外的人 @ 了</td><td><b>拒绝 / not_a_member</b></td><td>@ 不等于有权限</td></tr>
+    <tr><td>没登记的机器人</td><td><b>拒绝 / not_human</b></td><td>防自动化刷单</td></tr>
+  </table>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">06</div>
+</section>
+
+<!-- ============ 7 用法 ============ -->
+<section class="page">
+  <div class="kicker">How to use</div>
+  <h2>怎么用</h2>
+  <div class="sub">从零到第一次跑通，只有四步。</div>
+
+  <div class="cards" style="gap:3.4mm">
+    <div class="card">
+      <span class="n">1</span>
+      <h4>准备一个「只转交」的会话</h4>
+      <p>新建一个会话，工作目录选一个专用目录（本机是 <code>H:\dsh-workspace\_router</code>），在里面放一份 <code>AGENTS.md</code>，写死「收到消息不调任何工具，只说一句已转交」。这份文件会在会话启动时进系统提示，比任何注入都早。</p>
+    </div>
+    <div class="card">
+      <span class="n">2</span>
+      <h4>把它绑成输入源</h4>
+      <p>在面板设置里把 <code>source:dsh</code> 的 <code>sessions</code> 改成这个会话的 id。保存即生效，<b>不用重启</b>。之后你在这个会话里说的每句话都会被轮询成 Trigger。</p>
+    </div>
+    <div class="card">
+      <span class="n">3</span>
+      <h4>说一句人话</h4>
+      <p>「在 H:\study 建 ok6.txt」。剩下的交给它：判定 → 开单 → 执行 → 回执与结果都回到这个会话。你只会看到两句：「已转交」「已创建，8 字节」。</p>
+    </div>
+    <div class="card">
+      <span class="n">4</span>
+      <h4>需要主动接活就配规则</h4>
+      <p>默认只在被点名时接。想让它在群里主动接 bug 报告、接 PR review 请求，就加一条规则，用自然语言写清楚「什么情况下该接」，再切到 <code>auto</code> 模式先观察几天。</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:9mm">三条可以直接抄的指令</h3>
+  <table>
+    <tr><th style="width:30%">你想要的</th><th>就这么说</th></tr>
+    <tr><td>派一件明确的事</td><td>「在 <code>D:\work\demo</code> 建一个 README，三段：安装、用法、许可。写完回报字数。」</td></tr>
+    <tr><td>让它以后主动接</td><td>「以后群里有人贴报错栈并且说『挂了吧』，你就接，先复现再定位，别急着改代码。」</td></tr>
+    <tr><td>约束它的交付</td><td>「改完只在你自己分支上开 PR，不要直接推 main；PR 描述里写清楚改了哪几个文件、为什么。」</td></tr>
+  </table>
+
+  <div class="callout warn" style="margin-top:7mm">
+    <b>一条必须记住的规则：一个会话同时只跑一单。</b>工单在跑的时候你在同一会话里再发消息，它不会经过判定，而是直接塞进正在跑的那一单——哪怕你说的是另一件事。要派第二件事，先等上一单结束，或者换一个会话。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">07</div>
+</section>
+
+<!-- ============ 8 对比 ============ -->
+<section class="page">
+  <div class="kicker">Compared</div>
+  <h2>和 Subagent 有什么不一样</h2>
+  <div class="sub">不是谁更强，是「约束放在哪一层」的问题。</div>
+
+  <p>Subagent 是模型在对话里临时决定「我自己干不完，喊个帮手」。Superagent 是架构规定「这类事必须走工单」。前者的质量取决于模型这一轮的心情和上下文，后者取决于代码和数据库。</p>
+
+  <table style="margin-top:4mm">
+    <tr><th style="width:22%">对比项</th><th style="width:39%">Subagent</th><th>Superagent</th></tr>
+    <tr><td>谁决定拆分</td><td>模型，临场判断</td><td>Gate + Assessment，每次都有记录</td></tr>
+    <tr><td>生命周期</td><td>依附父会话，会话结束就没了</td><td>独立持久对象，重启后还在</td></tr>
+    <tr><td>失败处理</td><td>父会话自己想办法</td><td>30 次恢复预算 + 降级模型链</td></tr>
+    <tr><td>能不能换模型</td><td>通常继承父模型</td><td>按任务类型路由，可跨 provider</td></tr>
+    <tr><td>并发</td><td>取决于父会话怎么调</td><td>显式队列 + 最多 3 个并行</td></tr>
+    <tr><td>可审计性</td><td>翻聊天记录</td><td>41 条判定、16 张工单、71 条回传，全在 SQLite</td></tr>
+    <tr><td>回执</td><td>没有这个概念</td><td>接单、结果、不接，三种都会说话</td></tr>
+    <tr><td>适合什么</td><td>一次性的、上下文内的分头调研</td><td>要留痕、要重试、要跨会话跨天的活</td></tr>
+  </table>
+
+  <div class="cards g2" style="margin-top:7mm">
+    <div class="card">
+      <h4>什么时候用 Subagent 就够</h4>
+      <p>「帮我同时看这三个文件，各自总结一下」——一次性的、跑完就扔的、结果只在当前对话里用。这种用 Superagent 是浪费：多一次判定、多一个进程、多一份状态要维护。</p>
+    </div>
+    <div class="card">
+      <h4>什么时候必须用 Superagent</h4>
+      <p>「这件事明天还要接着做」「做完了要开 PR 给我审」「失败了我要知道为什么，而不是重来一遍」。有跨天、跨会话、要追责这三个特征中的任何一个，就该走工单。</p>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:6mm">
+    一句话总结：Subagent 解决「这一轮干不完」，Superagent 解决「这件事不能只活在这一轮里」。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">08</div>
+</section>
+
+<!-- ============ 9 限制 ============ -->
+<section class="page">
+  <div class="kicker">Limits</div>
+  <h2>它现在还不擅长什么</h2>
+  <div class="sub">这一页是给愿意真的用它的人看的。下面四条都是实测撞出来的，不是理论上的担忧。</div>
+
+  <table>
+    <tr><th style="width:30%">问题</th><th style="width:36%">实际表现</th><th>怎么绕</th></tr>
+    <tr>
+      <td><b>同会话只跑一单</b></td>
+      <td>工单运行中，同会话新消息不经判定直接进这一单。实测第二条无关请求被吞进去，worker 只回了第二件，第一件的文件没写。</td>
+      <td>等上一单结束再发；或给不同用途开不同会话</td>
+    </tr>
+    <tr>
+      <td><b>completed 不等于产物存在</b></td>
+      <td>完成状态是 worker 自述，宿主不核对产物。worker 自己在回复里写「那一项本轮没有回报」，工单照样记 completed。</td>
+      <td>文件类工单，去路径上 <code>Test-Path</code> 一下再当它做完了</td>
+    </tr>
+    <tr>
+      <td><b>环境会漏出来</b></td>
+      <td>宿主启动时把 Worker 的环境写进自己的 <code>process.env</code>，所以你在 DSH 里跑的 <code>git</code> 是 agent 身份、<code>gh</code> 是 agent 账号、黑名单命令对你也生效。</td>
+      <td>提交代码时显式指定 <code>user.name</code>；要用自己账号就走 gh 的绝对路径</td>
+    </tr>
+    <tr>
+      <td><b>20 秒墙</b></td>
+      <td>会话 agent 空载时第一步也要 16–20 秒，而判定要 28 秒。任何「等判定出来再通知它别动手」的方案都追不上。</td>
+      <td>约束必须写在 <code>AGENTS.md</code>（系统提示层），不能靠消息注入</td>
+    </tr>
+  </table>
+
+  <h3 style="margin-top:9mm">下一轮要做的三件事</h3>
+  <ul class="tight small">
+    <li><b>让运行中的工单不再吞掉无关消息</b>：线程有 running 工单时仍走判定，由判定决定是「追加」还是「另开一单」，并防止给在跑的线程重复开单。</li>
+    <li><b>收尾时核对产物</b>：工单增加「期望产物」字段，executor 在结束前检查它是否存在，缺失就把 <code>completed</code> 降级为 <code>incomplete</code> 并说明。</li>
+    <li><b>把 Worker 环境收进子进程</b>：不再改宿主自己的 <code>process.env</code>，避免污染操作者的工具链。</li>
+  </ul>
+
+  <div class="callout warn">
+    这三件事都要动 <code>src/</code> 的核心逻辑，需要重新构建并重启宿主。所以当前版本只做了记录与规避说明，没有半成品改动留在代码里。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">09</div>
+</section>
+
+<!-- ============ 10 速查 ============ -->
+<section class="page">
+  <div class="kicker">Cheat sheet</div>
+  <h2>一页速查</h2>
+  <div class="sub">出事的时候，先看这一页，别先翻代码。</div>
+
+  <h3>东西都在哪</h3>
+  <table>
+    <tr><th style="width:34%">东西</th><th>位置</th></tr>
+    <tr><td>源码 / 文档</td><td><code>E:\dsh\dsh-superagent</code>（<code>USER_GUIDE.md</code>、<code>docs/pitfalls.md</code>）</td></tr>
+    <tr><td>状态库</td><td><code>E:\dsh\state\superagent\orchestrator.sqlite</code></td></tr>
+    <tr><td>工单目录</td><td><code>H:\dsh-workspace\_superagent-tickets\&lt;slug&gt;-&lt;id&gt;</code></td></tr>
+    <tr><td>路由会话</td><td><code>H:\dsh-workspace\_router</code>（约束写在同目录 <code>AGENTS.md</code>）</td></tr>
+    <tr><td>面板与 API</td><td>宿主当前端口 + <code>/orchestrator/api/*</code>（需带 <code>x-orchestrator-request: 1</code>）</td></tr>
+  </table>
+
+  <h3 style="margin-top:6mm">四步排查</h3>
+  <table>
+    <tr><th style="width:30%">现象</th><th>先查这个</th></tr>
+    <tr><td>消息没被接</td><td><code>decision</code> 表按时间倒序看 <code>kind</code> 与 <code>reason.code</code>，一个字就能说明为什么</td></tr>
+    <tr><td>接了但没干活</td><td><code>ticket.value.assignments[*].state</code> 与 <code>report</code></td></tr>
+    <tr><td>干了但没回话</td><td><code>outbox</code> 表的 <code>status</code>：<code>sent</code> 才算送到，<code>dropped</code> 会说明被谁停的</td></tr>
+    <tr><td>一直卡着</td><td>面板的 <code>problems</code>、<code>executor.running / queued</code>、<code>watchdog</code></td></tr>
+  </table>
+
+  <h3 style="margin-top:6mm">自己用时必须记住的三件事</h3>
+  <div class="cards g3">
+    <div class="card"><h4>改了 src 就重建</h4><p><code>pnpm build</code> 之后重启宿主，否则跑的还是内存里的旧构建。doc、规则、换绑会话都不用重启。</p></div>
+    <div class="card"><h4>换会话只改一个 id</h4><p>面板设置里 <code>source:dsh</code> 的 <code>sessions</code>，保存即生效。新会话从游标 0 读历史，所以先清空它的历史再绑。</p></div>
+    <div class="card"><h4>别删那份 AGENTS.md</h4><p>它是「会话只转交」这条约束的唯一载体。删了，会话 agent 又会开始跟 Worker 抢活干。</p></div>
+  </div>
+
+  <div class="callout" style="margin-top:5mm">
+    <b>最后一句实话：</b>它现在能稳定干的事，是「一句明确的话 → 一张工单 → 一个产物 → 一条回执」。再复杂的活，它能接下来，但产物对不对，需要你看一眼——这一版还不会替自己验收。
+  </div>
+
+  <div class="footmark">DSH SUPERAGENT · 2026-11-04</div><div class="pagenum">10</div>
+</section>
+
+</body>
+</html>

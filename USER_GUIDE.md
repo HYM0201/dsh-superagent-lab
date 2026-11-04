@@ -281,6 +281,8 @@ H. listed person, mode=off, addresses the agent    -> ADMITTED strength=explicit
 
 会话被 superagent 接管后，你的消息会被读成 `Trigger`。判定通过就开工单，Worker 干活，结果以 `reply` 回到同一会话。
 
+**一条必须知道的规则：同一个会话同时只跑一单。** 工单在跑的时候，你在同一会话里再发消息，它不会经过 Eval，而是直接作为输入塞进**正在跑的那一单**——哪怕你说的是另一件事。2026-11-04 00:49 实测过一次：周报工单还 running，下一条「核对 DELIVERY.md」被判成追问塞进同一单，worker 在同一轮里做了第二件事，只回了第二件的结果，第一件的文件根本没写，而工单仍记为 `completed`（详见 `docs/pitfalls.md` §39）。所以：**要派第二件事，先等上一单结束，或者换一个会话**。
+
 **方式二：从面板操作**
 
 侧边栏能看到每个 `Trigger` 的卡片。可以 `accept`（接）、`attach`（挂到已有工单）、`stop`（停）、`ignore`（不理）、`requeue`（重新判定）。
