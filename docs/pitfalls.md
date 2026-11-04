@@ -477,3 +477,14 @@ ode_modules@deepseek-aidsh-shell-envlibindex.js` 只提供 `DSH_*` 命名空间�
 **反向验证**：把 `WORKER_SESSION_PREFIX` 从 `'worker-'` 改成 `'workerZ-'` 复跑，新用例立刻红（`expected 'file:E:\dsh\state\superagent\worker-g…' to contain 'C:\Windows\Temp\environment-…\wo…'`）；改回即绿。注意：直接删 `...workerGuard(workerEnv)` 那一行如果替换没命中（CRLF 与缩进），会得到假的「删了也不红」，所以改常量比删行更可靠。
 
 **判断方式**：想知道某个环境变量到底给了谁，别看代码注释，去看生成的 shim 文件——`writeEnvironment` 跑完后 `worker-bin\git.cmd` 里那段 `if /I ... worker-` 就是全部答案。
+
+## 42 会话被删掉之后，工单会从头再跑一遍；顺带两条 Windows 事实
+
+第 39 条记的「一个 assignment 收到两件事，reply 只覆盖最后一件」在 2026-11-04 修了一部分：工单收尾时现在会去磁盘上核对产物（第 38 条），也会在**首条消息已经不在会话里**的时候，把上一轮的报告一并交给 worker（`src/executor/dsh.ts` 的 `progressOf`）。但「从头再跑」这件事本身仍然成立，因为 worker 的判断依据只有那句报告，它并不会真的接着上一轮的上下文继续。
+
+判断方式：`relays(`worker-${id}`)` 里带 `progress` 才是续跑，不带就是重跑。删掉 `progressOf` 的调用不会让任何一条测试变红，只有那条断言会——所以这类「上下文丢失后的补课」必须显式断言，不能靠行为差异。
+
+两条 Windows 事实，都是这一轮踩出来的：
+
+1. **`.cmd` 由 cmd.exe 按控制台代码页读取**。把 UTF-8 的 `C:\Users\胡一木\…` 写进批处理，会被读成 `C:\Users\鑳′竴鏈╘…`，git 打不开配置，而且**退出码是 0、输出是空列表**——最坏的失败形状。所以 shim 里不写绝对路径，改在运行时用 `!DSH_SHIM_SELF!\..\worker-gitconfig` 拼（`%~dp0` 会被 `%`→`%%` 的转义毁掉）。判断方式：批处理里出现一个非 ASCII 字面路径，就是这颗雷。
+2. **按名字找程序会找到别的部署的 shim**。`resolveProgram('git', { exclude: dir })` 只看 PATH，而 PATH 上可能已经有 `…\superagent\worker-bin`，于是转发链变成 shim → shim，每个 shell 都被喂上那个部署的配置。判断方式：解析外部程序时先把所有 `worker-bin` 目录从 PATH 里剔掉（`withoutWorkerBins`），再解析。

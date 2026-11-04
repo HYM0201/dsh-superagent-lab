@@ -180,6 +180,17 @@ export function ticketExecution(ticket: Ticket, outcome: Extract<AssessmentOutco
   // shareDirectory decides whether the name becomes a directory; it stays on the Ticket either way as its label.
   return { name, directory: ticketDirectory(settings, stateDir, name), assignment }
 }
+/**
+ * What the Assignments before this one left behind, so a launch that lost its Session continues the work instead of
+ * starting it over: the last report says what was done, what stopped it and when.
+ */
+export function progressOf(ticket: Ticket, assignment: Assignment): { state: string; said: string; at: string; ended?: string } | undefined {
+  const last = ticket.assignments.filter(item => item.id !== assignment.id && item.report).at(-1)
+  if (!last?.report) return undefined
+  return { state: last.report.state, said: last.report.summary.slice(0, 400), at: last.report.at,
+    ...last.endedReason ? { ended: last.endedReason } : {} }
+}
+
 /** Character limits for inline assignment and trigger text in worker messages; longer text is read via its resource. */
 const ASSIGNMENT_CHARS = 1500, TRIGGER_CHARS = 600
 /** Returns `text` up to `limit` characters, or a truncated preview with total character count and the resource path to read the full text. */
@@ -628,10 +639,12 @@ export class DshExecutor implements Executor {
     const card = told || !source ? undefined : await this.triggerCard(ticket, source.id)
     if (!current()) return
     const batch = told ? [] : batchOf(this.host, ticket).map(batchLine)
+    // A Session that lost the first message is told what the earlier Assignments left behind, so it continues them.
+    const progress = told ? undefined : progressOf(ticket, assignment)
     const text = told ? JSON.stringify({ ticket_id: ticket.id, assignment: ticket.assignments.length, ...retried })
       : JSON.stringify({ ticket_id: ticket.id, title: ticket.title, ...(brief ? { assignment: brief } : {}),
         ...(read ? { assignment_chars: chars, assignment_read: read } : {}), ...(card ? { trigger: card } : {}),
-        ...(batch.length ? { batch } : {}), ...retried })
+        ...(batch.length ? { batch } : {}), ...(progress ? { progress } : {}), ...retried })
     const requestId = later ? `assignment:${ticket.id}:${assignment.id}` : first
     await this.host.sessions.prompt(sessionId, requestId, text, 'queue',
       () => { if (!current()) throw new Error('Launch authorization changed before worker delivery') },

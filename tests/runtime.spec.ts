@@ -714,6 +714,9 @@ it('retries only a failed, blocked or undelivered ticket with a new assignment, 
   runtime.engine.retryTicket(ticket.id)
   await runtime.idle()
   expect(relays(`worker-${ticket.id}`).at(-1)).toMatchObject({ ticket_id: ticket.id, title: '修复回归', trigger: expect.objectContaining({ text: '@bot 修一下回归' }) })
+  // A Session that lost the first message is told what the earlier Assignment left behind, so it continues it.
+  expect(relays(`worker-${ticket.id}`).at(-1)).toMatchObject({
+    progress: { state: 'failed', said: 'LlmError: offline', at: expect.any(String), ended: 'retried' } })
   expect(search(viewsOf(runtime), '修复', new TextCache(0)).tickets).toEqual([expect.objectContaining({ id: ticket.id })])
   expect(decisionList(viewsOf(runtime), [], 0, 10, '2999-01-01T00:00:00Z').items).toEqual([])
   const accepted = runtime.store.read.recentDecisions(0, 1)[0]!
