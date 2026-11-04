@@ -29,6 +29,7 @@ Read the numbered documents in order; each builds only on the ones before it.
 - [006 Deployment](docs/006-deployment.md): manual setup, configuration, upgrades and troubleshooting
 - [007 Architecture](docs/007-architecture.md)
 - [008 Cookbook](docs/008-cookbook.md): adding a Source
+- [009 Installation](docs/009-install.md): loading the bundle into a profile, and what to check first
 
 [USER_GUIDE.md](USER_GUIDE.md) is a single end-to-end guide in Chinese: what the two layers do, what is actually implemented, why the two eval layers are separate, how it differs from a subagent, how to operate it, and three prompt templates.
 

@@ -431,6 +431,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/github-write.spec.ts` | A writeback comments with a marker, reports a repeat rather than posting twice, posts again when the marker is somebody else's, and refuses a bad number, empty or oversized text |
+| `tests/pack.spec.ts` | What `pnpm pack` ships: every file the shipped documents link to, the entry point its manifest names, and no sources or tests |
 | `tests/artifacts.spec.ts` | The `report.json` a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |
