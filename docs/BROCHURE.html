@@ -458,7 +458,7 @@
     <tr><th style="width:30%">问题</th><th style="width:36%">实际表现</th><th>怎么绕</th></tr>
     <tr>
       <td><b>同会话只跑一单</b></td>
-      <td>工单运行中，同会话新消息不经判定直接进这一单。实测第二条无关请求被吞进去，worker 只回了第二件，第一件的文件没写。</td>
+      <td>工单运行中，同会话新消息不经判定直接进这一单。实测第二条无关请求被吞进去，worker 只回了第二件，第一件的文件没写。<br><span class="small" style="color:#4a6b4f">本版部分已修</span>：「改成…／别做」会停掉当前单重判。</td>
       <td>等上一单结束再发；或给不同用途开不同会话</td>
     </tr>
     <tr>
@@ -478,17 +478,21 @@
     </tr>
   </table>
 
-  <h3 style="margin-top:5mm">重要待办：无</h3>
-  <div class="sub" style="margin-bottom:3mm">这两条在上一版还是「下一轮」，现在已经落到代码里、有测试、推送到了远端。剩下的那一条，是判断过之后决定不做的。</div>
+  <h3 style="margin-top:3.5mm">重要待办：无</h3>
+  <div class="sub" style="margin-bottom:3mm">下面七条是这一轮做掉的，每条都有测试、都在远端。</div>
 
-  <ul class="tight small" style="font-size:8.6pt;line-height:1.55">
-    <li><b>已做 · 隔离只给 Worker 的会话</b>（<code>e2ed51a</code>）：<code>git</code> 也有 shim 了，里面一句 <code>if /I "!DSH_SESSION_ID:~0,7!"=="worker-"</code> 决定要不要注入 <code>GIT_CONFIG_GLOBAL</code>，宿主环境只留共用部分。你提交代码不再需要指定身份；反向验证把前缀改掉就红。</li>
-    <li><b>已做 · 收尾核对产物</b>（<code>4c9220d</code>）：<code>EngineOptions</code> 增加可注入的 <code>exists</code>，宿主注入 <code>existsSync</code>；工单在 <code>executor/completed</code> 时解析原话里的绝对路径与文件名，逐个核对，缺失即写进 <code>ended.reason</code> 并发一条 <code>notice</code>。新增 2 条单测（有产物 / 无产物），全量 <code>1387 passed</code>，反向验证「删掉判定就红」。</li>
-    <li><b>未做 · 运行中的工单仍会吞掉同会话的后续消息</b>：要改这条得先定义「判定决定追加还是新开」的语义，属于设计变更而不是修 bug。规避方式已经写死在使用说明里：一个会话同时只跑一单。</li>
+  <ul class="tight small" style="font-size:8pt;line-height:1.38">
+    <li><b>收尾核对产物</b>（<code>4c9220d</code>）：结束前按原话里的路径核对磁盘，缺了就写进 <code>ended.reason</code> 并发一条提示。</li>
+    <li><b>按 <code>report.json</code> 对账</b>（<code>f583382</code>）：worker 交回 <code>changedFiles</code> 等四项，host 优先按清单核对，读不到才退回文字抽取。</li>
+    <li><b>判定可解释</b>（<code>5188d07</code>）：多了 <code>policyVersion</code>、<code>because</code>、<code>route</code>（候选与实际选中，能看出是否兜底）。</li>
+    <li><b>用量看得见</b>（<code>6f5f807</code>）：按模型聚合单数、墙钟、成败，并显式声明 token 没有记账。</li>
+    <li><b>纠正替换在跑的单</b>（<code>d3a86d9</code>）：说「改成…／别做」会停掉当前单按新请求重判；只有显式请求才算，访客停不了成员的单。</li>
+    <li><b>队列看得见</b>（<code>2610327</code>）：线程摘要多一个 <code>queue</code>，按到达顺序列出还在等判定的消息。</li>
+    <li><b>破坏性操作先要批准</b>（<code>2a96ad7</code>）：<code>rm -rf</code> / <code>git reset --hard</code> / <code>drop table</code> 会被挂起成「待批准」，说「批准」才开工。</li>
   </ul>
 
-  <div class="callout warn" style="margin-top:3mm">
-    没做的那条是有意识的选择：改它要动 intake 的归属判定，属于设计变更而不是修 bug，所以配了明确规避（一个会话同时只跑一单）。依据都记在 <code>docs/pitfalls.md</code> §38–§41，包括两次「我自己否掉自己方案」的过程。
+  <div class="callout warn" style="margin-top:2mm;padding-top:2.5mm;padding-bottom:2.5mm">
+    还没做的那条：运行中的工单仍会吞掉同会话后续消息（「纠正」除外）。改它要动 intake 归属判定，属设计变更，所以配了规避——一个会话只跑一单。依据见 <code>docs/pitfalls.md</code> §38–§42。
   </div>
 
   <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">09</div>
