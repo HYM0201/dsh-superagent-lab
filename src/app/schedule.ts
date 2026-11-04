@@ -2,16 +2,25 @@
  * Tickets a person asked the clock to open.
  *
  * Every other Trigger comes from somebody saying something. This part adds the other half: an entry in the settings names
- * a local time of day and a sentence, and the sentence becomes a Trigger at that time on the Thread of the DSH Session
- * the deployment is bound to. That Session is where the request would have come from had the person typed it, so the
- * acknowledgement and the result land there, and the `dsh` Channel answers them like any other.
+ * when it should open one and what to ask for, and at that moment the sentence becomes a Trigger on the Thread of the
+ * DSH Session the deployment is bound to. That Session is where the request would have come from had the person typed
+ * it, so the acknowledgement and the result land there, and the `dsh` Channel answers them like any other.
+ *
+ * An entry says when in one of three ways, and the shape decides how often it repeats:
+ *
+ * - `daily: 'HH:MM'` — once per local day, at that time.
+ * - `weekly: { days: [1..7], at: 'HH:MM' }` — once on each of those weekdays, at that time. Monday is 1 and Sunday 7,
+ *   the numbering ISO uses and the one a person reading a calendar expects.
+ * - `every: minutes` — once per bucket of that many minutes, counted from the epoch so the boundaries do not move when
+ *   the host restarts.
  *
  * Three rules keep this from inventing work:
  *
- * - An entry fires once per local day. A restart mid-day does not fire it again, and a host that was off at the time does
- *   not stack up missed days: the first tick after the time fires today's and yesterday's is forgotten.
- * - A scheduled Trigger is a person's request, not a machine's: it carries the `local-user` actor the `dsh` Source uses,
- *   because a person configured it and the allowed list already decides what that actor may ask for.
+ * - An occurrence fires once and is remembered by its own key, so a restart or a second tick inside the same
+ *   occurrence does not fire it again, and a host that was off at the time does not stack up missed occurrences: the
+ *   first tick after it fires the current one and the missed ones are forgotten.
+ * - A scheduled Trigger is a person's request, not a machine's: it carries the `local-user` actor the `dsh` Source
+ *   uses, because a person configured it and the allowed list already decides what that actor may ask for.
  * - Nothing fires without a bound Session. There would be no Channel to answer into, and a Ticket whose result goes
  *   nowhere is worse than no Ticket.
  */
@@ -26,17 +35,23 @@ export interface ScheduleHost {
   readonly entries: () => readonly ScheduleEntry[]
   /** The Session bound as the `dsh` Source, when there is one. */
   readonly session: () => string | undefined
-  /** When an entry last fired on a given local day, or undefined when it never has. */
-  readonly fired: (entry: string, daily: string) => string | undefined
-  /** Records that an entry fired on a local day, so a second tick that day leaves it alone. */
-  readonly mark: (entry: string, daily: string, at: string) => void
+  /** When an entry last fired in a given occurrence, or undefined when it never has. */
+  readonly fired: (entry: string, occurrence: string) => string | undefined
+  /** Records that an entry fired in an occurrence, so a second tick there leaves it alone. */
+  readonly mark: (entry: string, occurrence: string, at: string) => void
   /** Hands the Trigger to the Router. */
   readonly receive: (trigger: Trigger) => unknown
 }
 
-/** The local calendar day, which is the unit an entry fires once in. */
+/** The local calendar day, `YYYY-MM-DD`. */
 export function day(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+/** The weekday as ISO numbers it: Monday is 1 and Sunday is 7, where `Date` would say Sunday is 0. */
+export function isoDay(now: Date): number {
+  const weekday = now.getDay()
+  return weekday === 0 ? 7 : weekday
 }
 
 /** The moment an entry's `HH:MM` names on `now`'s local day, or undefined when the text is not a time. */
@@ -48,20 +63,44 @@ export function dueAt(time: string, now: Date): Date | undefined {
   return at
 }
 
-/** The Trigger an entry makes; exported so a test can assert its shape without running the clock. */
-export function scheduledTrigger(entry: ScheduleEntry, session: string, now: Date): Trigger {
-  const daily = day(now)
+/**
+ * The occurrence `now` is in for this entry, or undefined when the entry is not due.
+ *
+ * The returned key is what the host remembers, so it has to be identical for every tick of the same occurrence and
+ * different for the next one.
+ */
+export function occurrence(entry: ScheduleEntry, now: Date): string | undefined {
+  if (entry.daily !== undefined) {
+    const due = dueAt(entry.daily, now)
+    return due && now.getTime() >= due.getTime() ? day(now) : undefined
+  }
+  if (entry.weekly !== undefined) {
+    if (!entry.weekly.days.includes(isoDay(now))) return undefined
+    const due = dueAt(entry.weekly.at, now)
+    return due && now.getTime() >= due.getTime() ? day(now) : undefined
+  }
+  if (entry.every !== undefined) return `every-${Math.floor(now.getTime() / (entry.every * 60_000))}`
+  return undefined
+}
+
+/**
+ * The Trigger an entry makes; exported so a test can assert its shape without running the clock.
+ *
+ * `mark` names the occurrence, and it is part of the id: the same entry in the same occurrence therefore makes one
+ * Trigger, while the next occurrence makes a different one.
+ */
+export function scheduledTrigger(entry: ScheduleEntry, session: string, now: Date, mark: string): Trigger {
   return {
-    id: key('trigger', SOURCE, session, 'schedule', entry.id, daily),
+    id: key('trigger', SOURCE, session, 'schedule', entry.id, mark),
     source: SOURCE, threads: [sessionThread(session)],
     actor: { source: SOURCE, id: LOCAL_USER }, human: true, addressed: 'direct', at: now.toISOString(),
     text: entry.prompt,
     channel: { source: SOURCE, thread: `${SOURCE}:${session}`, address: { sessionId: session } },
-    meta: { scheduled: entry.id, daily, sessionId: session },
+    meta: { scheduled: entry.id, mark, sessionId: session },
   }
 }
 
-/** Runs the entries that are due, once a day each. */
+/** Runs the entries that are due, once per occurrence each. */
 export class Schedule {
   private timer?: ReturnType<typeof setInterval>
   constructor(private readonly host: ScheduleHost) {}
@@ -75,7 +114,7 @@ export class Schedule {
     if (this.timer) { clearInterval(this.timer); this.timer = undefined }
   }
   /**
-   * Fires every enabled entry whose time today has passed and which has not fired today.
+   * Fires every enabled entry whose occurrence has started and which has not fired in it yet.
    * @returns the Trigger ids it made, so a caller can log or assert on them.
    */
   fire(now = new Date()): string[] {
@@ -84,12 +123,11 @@ export class Schedule {
     const made: string[] = []
     for (const entry of this.host.entries()) {
       if (!entry.enabled) continue
-      const due = dueAt(entry.daily, now)
-      if (!due || now.getTime() < due.getTime()) continue
-      const daily = day(now)
-      if (this.host.fired(entry.id, daily)) continue
-      this.host.mark(entry.id, daily, now.toISOString())
-      const trigger = scheduledTrigger(entry, session, now)
+      const mark = occurrence(entry, now)
+      if (mark === undefined) continue
+      if (this.host.fired(entry.id, mark)) continue
+      this.host.mark(entry.id, mark, now.toISOString())
+      const trigger = scheduledTrigger(entry, session, now, mark)
       this.host.receive(trigger)
       made.push(trigger.id)
     }

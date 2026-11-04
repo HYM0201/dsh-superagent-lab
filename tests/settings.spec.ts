@@ -113,4 +113,15 @@ it('saves a scheduled request as a block of its own, and refuses a time the cloc
   await expect(settings.save('schedule', { entries: [{ ...entry, daily: '24:00' }] }, store.blockRevision('schedule'), 'panel'))
     .rejects.toThrow()
   expect(store.settings().schedule.entries).toEqual([entry])
+  // A weekly entry names its weekdays the way a calendar does, and repeats on each of them.
+  const weekly = { id: 'monday-report', enabled: true, weekly: { days: [1, 4], at: '08:30' }, prompt: '把周报写好' }
+  await settings.save('schedule', { entries: [weekly] }, store.blockRevision('schedule'), 'panel')
+  expect(store.settings().schedule.entries).toEqual([weekly])
+  // Two shapes would leave the schedule deciding which one a person meant; none would leave it never due.
+  await expect(settings.save('schedule', { entries: [{ ...weekly, daily: '09:00' }] }, store.blockRevision('schedule'), 'panel'))
+    .rejects.toThrow()
+  await expect(settings.save('schedule', { entries: [{ id: 'nowhere', enabled: true, prompt: '把周报写好' }] }, store.blockRevision('schedule'), 'panel'))
+    .rejects.toThrow()
+  // A refused save leaves what was armed alone.
+  expect(store.settings().schedule.entries).toEqual([weekly])
 })

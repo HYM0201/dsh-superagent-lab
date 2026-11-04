@@ -158,14 +158,30 @@ export const ExecutorConfigSchema = z.object({
   shareDirectory: z.boolean().default(false),
 }).strict()
 /** One time-of-day request a person scheduled; the Router turns it into a Trigger once a day. */
+/**
+ * When an entry fires, said one of three ways: `daily` at a time of day, `weekly` on chosen weekdays at a time, or
+ * `every` so many minutes. Exactly one of the three carries the shape, because two answers would leave the schedule
+ * deciding which one a person meant.
+ */
+const TimeOfDaySchema = z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A local time of day, HH:MM')
 export const ScheduleEntrySchema = z.object({
   id: z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, 'Lower-case letters, digits and dashes'),
   enabled: z.boolean().default(true),
-  /** Local time of day, `HH:MM`. */
-  daily: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A local time of day, HH:MM'),
+  /** Once per local day, at this time. */
+  daily: TimeOfDaySchema.optional(),
+  /** Once on each listed weekday (Monday 1 … Sunday 7), at this time. */
+  weekly: z.object({
+    days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    at: TimeOfDaySchema,
+  }).strict().optional(),
+  /** Once per bucket of this many minutes, counted from the epoch so the boundaries never move. */
+  every: z.number().int().min(5).max(1440).optional(),
   /** What the person would have typed; it becomes the request the Gate sees. */
   prompt: z.string().trim().min(1).max(LIMITS.schedulePrompt),
-}).strict()
+}).strict().refine(
+  entry => [entry.daily, entry.weekly, entry.every].filter(shape => shape !== undefined).length === 1,
+  { message: 'Exactly one of daily, weekly or every says when it fires' },
+)
 export type ScheduleEntry = z.infer<typeof ScheduleEntrySchema>
 export const ScheduleConfigSchema = z.object({
   entries: z.array(ScheduleEntrySchema).max(LIMITS.scheduleEntries).default([]),

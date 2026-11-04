@@ -315,7 +315,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/core/memory.ts` | `MemoryRepositories`: the Store's repositories in memory, in the Store's order and with its nested rollback, for domain tests |
 | `src/core/index.ts` | The core's exports |
 | `src/app/runtime.ts` | The Runtime, the composition root, with its start and stop |
-| `src/app/schedule.ts` | `Schedule`: turns a settings entry into a person Trigger on the bound Session's Thread once a local day, remembering the day it fired so a restart does not repeat it |
+| `src/app/schedule.ts` | `Schedule`: turns a settings entry into a person Trigger on the bound Session's Thread once per occurrence: an entry fires daily at a time of day, weekly on chosen weekdays, or every so many minutes, and the occurrence it fired in is remembered so a restart does not repeat it |
 | `src/app/setup.ts` | Setup, and `setupChanged`, whether a save changes a field setup reads |
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
@@ -427,7 +427,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | Test | Covers |
 | --- | --- |
 | `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
-| `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again that day, again the next day, never when disabled or unbound, and names the same Trigger for the same day |
+| `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again in that occurrence, again the next day, only on a weekly entry's own weekdays, once per interval bucket, never when disabled or unbound, and names the same Trigger for the same occurrence |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/github-write.spec.ts` | A writeback comments with a marker, reports a repeat rather than posting twice, posts again when the marker is somebody else's, and refuses a bad number, empty or oversized text |

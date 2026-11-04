@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Schedule, day, dueAt, scheduledTrigger, type ScheduleHost } from '../src/app/schedule.ts'
+import { Schedule, day, dueAt, isoDay, occurrence, scheduledTrigger, type ScheduleHost } from '../src/app/schedule.ts'
 import type { ScheduleEntry } from '../src/policy.ts'
 import type { Trigger } from '../src/core/index.ts'
 import { LOCAL_USER, SOURCE, sessionThread } from '../src/sources/dsh-trigger.ts'
@@ -15,14 +15,14 @@ const host = (entries: readonly ScheduleEntry[], bound: { session?: string | nul
   const value: ScheduleHost = {
     entries: () => entries,
     session: () => session,
-    fired: (id, daily) => marks.get(`${id}:${daily}`),
-    mark: (id, daily, at) => { marks.set(`${id}:${daily}`, at) },
+    fired: (id, mark) => marks.get(`${id}:${mark}`),
+    mark: (id, mark, at) => { marks.set(`${id}:${mark}`, at) },
     receive: trigger => { made.push(trigger) },
   }
   return { schedule: new Schedule(value), made, marks }
 }
 
-/** A local time on one fixed day, so the assertions do not depend on when the suite runs. */
+/** A local time on one fixed day, so the assertions do not depend on when the suite runs. 2026-11-04 is a Wednesday. */
 const at = (hour: number, minute = 0) => new Date(2026, 10, 4, hour, minute, 0, 0)
 
 describe('scheduled entries', () => {
@@ -63,7 +63,7 @@ describe('scheduled entries', () => {
       threads: [sessionThread(SESSION)],
       actor: { source: SOURCE, id: LOCAL_USER },
       channel: { source: SOURCE, thread: `${SOURCE}:${SESSION}`, address: { sessionId: SESSION } },
-      meta: { scheduled: 'weekly', daily: day(at(9, 0)), sessionId: SESSION },
+      meta: { scheduled: 'weekly', mark: day(at(9, 0)), sessionId: SESSION },
     })
     expect(trigger!.id).toMatch(/^[0-9a-f]{32}$/)
   })
@@ -75,11 +75,39 @@ describe('scheduled entries', () => {
     expect(dueAt('soon', at(1))).toBeUndefined()
   })
 
-  it('names the same Trigger for the same entry and day, so a reread cannot duplicate it', () => {
-    const first = scheduledTrigger(entry(), SESSION, at(9, 0))
-    const second = scheduledTrigger(entry(), SESSION, at(9, 0))
-    const tomorrow = scheduledTrigger(entry(), SESSION, new Date(2026, 10, 5, 9, 0, 0, 0))
+  it('names the same Trigger for the same entry and occurrence, so a reread cannot duplicate it', () => {
+    const first = scheduledTrigger(entry(), SESSION, at(9, 0), day(at(9, 0)))
+    const second = scheduledTrigger(entry(), SESSION, at(9, 0), day(at(9, 0)))
+    const tomorrow = scheduledTrigger(entry(), SESSION, new Date(2026, 10, 5, 9, 0, 0, 0), '2026-11-05')
     expect(first.id).toBe(second.id)
     expect(tomorrow.id).not.toBe(first.id)
+  })
+
+  it('numbers the weekdays the way a calendar does, so Sunday is 7 and not 0', () => {
+    expect(isoDay(new Date(2026, 10, 4))).toBe(3)
+    expect(isoDay(new Date(2026, 10, 8))).toBe(7)
+  })
+
+  it('fires a weekly entry only on its own weekdays, and only once that day', () => {
+    const h = host([entry({ daily: undefined, weekly: { days: [3], at: '09:00' } })])
+    expect(h.schedule.fire(at(8, 0))).toEqual([])
+    expect(h.schedule.fire(at(9, 0))).toHaveLength(1)
+    expect(h.schedule.fire(at(15, 0))).toEqual([])
+    expect(h.schedule.fire(new Date(2026, 10, 5, 9, 0, 0, 0))).toEqual([])
+    expect(h.schedule.fire(new Date(2026, 10, 11, 9, 0, 0, 0))).toHaveLength(1)
+    expect(h.made).toHaveLength(2)
+  })
+
+  it('fires an interval entry once per bucket, and again in the next bucket', () => {
+    const h = host([entry({ daily: undefined, every: 30 })])
+    const start = at(10, 0)
+    expect(h.schedule.fire(start)).toHaveLength(1)
+    expect(h.schedule.fire(new Date(start.getTime() + 5 * 60_000))).toEqual([])
+    expect(h.schedule.fire(new Date(start.getTime() + 30 * 60_000))).toHaveLength(1)
+    expect(h.made).toHaveLength(2)
+  })
+
+  it('treats an entry without one of the three shapes as never due, rather than guessing', () => {
+    expect(occurrence({ id: 'x', enabled: true, prompt: 'p' } as ScheduleEntry, at(12))).toBeUndefined()
   })
 })
