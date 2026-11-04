@@ -1,4 +1,5 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
+import { join } from 'node:path'
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.ts'
@@ -19,6 +20,16 @@ export const automatic = (input: TicketInput | undefined): boolean => input?.kin
 const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: string): boolean => input.readAt === undefined
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
+/**
+ * Words that ask work to put a file somewhere. A ticket that only answers a question produces none, and is not checked:
+ * measured on this host, a ticket ended `completed` whose reply said one of its two items had not been reported, and the
+ * file it named was never written — nothing in the record said so, because a report is the worker's own account.
+ */
+const CREATES = /建|创建|写|生成|保存|新建|create|write|generate|save/i
+/** An absolute path in a request, Windows or POSIX. */
+const ABSOLUTE_PATH = /(?:[A-Za-z]:\\|\/)[^\s"'，。；、）)]+/g
+/** A file name with an extension: what a request that creates a file names. */
+const NAMED_FILE = /[\w.-]+\.(?:md|txt|json|ts|js|tsx|jsx|py|ya?ml|csv|html|css|log|ps1|sh|pdf)\b/g
 /**
  * How many times a person's later message may resume one Ticket before the next message starts new work instead.
  * Chosen for a single piece of work that takes several rounds of review; a Ticket past it is a conversation, and a
@@ -378,6 +389,33 @@ export class Tickets extends EnginePart {
     ticket.undelivered.unshift(...untaken.map(input => input.id))
   }
   /**
+   * The files the work asked for that are not on disk: the absolute path a request names joined with the file name it names,
+   * or that name alone when it names no directory. Empty for work that asks for no file, and for work where one of the named
+   * files is there, since a request commonly names an input it reads beside the output it writes.
+   */
+  private unproduced(ticket: Ticket): string[] {
+    const exists = this.options.exists
+    if (!exists) return []
+    // The request the accept decided is the ticket's origin, and reaches it as no Input: its own words are the first to read.
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    const text = [ticket.title, origin?.text ?? '', ...this.triggersOf(ticket).map(trigger => trigger.text ?? '')].join('\n')
+    if (!CREATES.test(text)) return []
+    const files = [...new Set(text.match(NAMED_FILE) ?? [])]
+    if (!files.length) return []
+    const dirs = [...new Set(text.match(ABSOLUTE_PATH) ?? [])]
+    const wanted = dirs.length ? files.flatMap(file => dirs.map(dir => join(dir, file))) : files
+    return wanted.some(path => exists(path)) ? [] : wanted
+  }
+  /** Tells the conversation the work came from that the report claims files the host cannot see. */
+  private warnUnproduced(ticket: Ticket, missing: readonly string[]): void {
+    // The request the accept decided is the ticket's origin and reaches it as no Input, so it is the channel to answer in.
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
+    if (!trigger?.channel) return
+    this.options.outbox.send({ id: key('notice', ticket.id, 'unproduced'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+      text: `[dsh-superagent] This Ticket ended saying the work was done, but ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on disk. Say 继续 to have it tried again.` })
+  }
+  /**
    * End a ticket with its outcome. `at` records when the ending fact happened, such as a PR merge, and `reason` says
    * why in words, by default the outcome. The ticket lets go (see `letGo`) of the messages its worker never received, and of
    * the person's messages it decides that its worker did not read before its latest report or turn end, the report that
@@ -388,7 +426,10 @@ export class Tickets extends EnginePart {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) return
     const stopping = ticket.assignments.filter(assignment => assignment.state !== 'ended')
-    const why = reason && reason !== outcome ? { reason } : {}
+    // A worker's report is its own account of the work; the files a request asked for are the one part of it the host can see.
+    const missing = by === 'executor' && (outcome === 'completed' || outcome === 'merged') ? this.unproduced(ticket) : []
+    const claimed = missing.length ? `${outcome}, but ${missing.join(', ')} ${missing.length === 1 ? 'was' : 'were'} not written` : undefined
+    const why = claimed ? { reason: claimed } : reason && reason !== outcome ? { reason } : {}
     const until = readUntil(ticket)
     const waiting = this.triggersOf(ticket, ticket.undelivered)
     const left = this.untaken(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger'
@@ -402,6 +443,7 @@ export class Tickets extends EnginePart {
     this.letGo(ticketId, waiting, left)
     this.retireSubscriptions(ticket)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
+    if (missing.length) this.warnUnproduced(ticket, missing)
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
   }
   /**

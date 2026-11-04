@@ -13,6 +13,8 @@ export interface EngineOptions {
   executor: Executor
   outbox: Outbox
   prepareTicket?: (ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>) => Ticket
+  /** Whether a path is on disk, for checking work that says it wrote a file. Absent, nothing is checked. */
+  exists?: (path: string) => boolean
   now?: () => string
   emit?: (event: DomainEvent) => void
 }

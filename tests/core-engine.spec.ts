@@ -15,8 +15,9 @@ function resumes(id: string, overrides: Partial<Trigger> = {}): Trigger {
 interface Hooks {
   emit?: (event: { type: string; data: Record<string, unknown> }) => void
   prepareTicket?: EngineOptions['prepareTicket']
+  exists?: (path: string) => boolean
 }
-function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket }: Hooks = {}) {
+function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket, exists }: Hooks = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
   const withdrawn: string[] = []
@@ -45,7 +46,7 @@ function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket }:
     withdraw: id => { withdrawn.push(id) },
   }
   const engine = new Engine({ repo, scope, policy: () => policy, assessor, executor, outbox: queued,
-    ...emit ? { emit } : {}, ...prepareTicket ? { prepareTicket } : {}, now: () => new Date(Date.UTC(2026, 8, 23, 0, 0, clock)).toISOString() })
+    ...emit ? { emit } : {}, ...prepareTicket ? { prepareTicket } : {}, ...exists ? { exists } : {}, now: () => new Date(Date.UTC(2026, 8, 23, 0, 0, clock)).toISOString() })
   /** Simulate the executor starting queued assignments (unless `launch` is false) and delivering pending ticket inputs. */
   function settle({ launch = true } = {}) {
     for (;;) {
@@ -75,6 +76,30 @@ function accepted(h: ReturnType<typeof harness>, id = '1', thread = 't1') {
   return decision
 }
 
+/**
+ * A report is the worker's own account of the work. A file the request named is the one part of it the host can check, and a
+ * ticket that ends `completed` with that file absent is how work that did nothing looks exactly like work that finished.
+ */
+describe('unproduced files', () => {
+  const run = (exists: (path: string) => boolean) => {
+    const h = harness({}, { exists })
+    h.engine.receive(trigger('1', { text: '在 H:\\study 建 ok.txt' })); h.pump()
+    const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: '建 ok.txt', scope: 'small', reason: 'requested', acknowledgement: 'ok' })
+    h.settle()
+    h.engine.report(decision.ticketId!, { state: 'ready', summary: 'done' })
+    return { ticket: h.repo.tickets.get(decision.ticketId!)!, notices: h.outbox.filter(message => message.kind === 'notice' && message.text.includes('not on disk')) }
+  }
+  it('records and sends what the request named that is not on disk', () => {
+    const { ticket, notices } = run(() => false)
+    expect(ticket.ended).toMatchObject({ outcome: 'completed', reason: 'completed, but H:\\study\\ok.txt was not written' })
+    expect(notices.map(message => message.text)).toEqual([expect.stringContaining('H:\\study\\ok.txt')])
+  })
+  it('says nothing when the file is there, and checks nothing for work that asks for no file', () => {
+    const { ticket, notices } = run(() => true)
+    expect(ticket.ended?.reason).toBeUndefined()
+    expect(notices).toEqual([])
+  })
+})
 describe('intake', () => {
   it('stores a trigger once and records source filtering', () => {
     const h = harness()

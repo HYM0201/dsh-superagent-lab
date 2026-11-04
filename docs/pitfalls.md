@@ -444,3 +444,16 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 **判断方式**：看到 `completed` 先别当成「事情做完了」。对文件类工单，去路径上 `Test-Path` 一下；对代码类工单，看 reply 里有没有指向具体产物的证据。工单的 `outcome` 是 worker 的自我評価，不是宿主的验证结论。
 
 **这次没有改代码**：三条修法分别要动 intake 归属逻辑、ticket 数据模型、executor 收尾流程，而且宿主当时被明令不重启——改完也上不了线。全记在这里，等下一轮连同重启一起做。
+
+## 40 工单说 completed，文件却不在：报告是 worker 的自述
+
+§39 那次两连发里，工单 `2b4d935e` 以 `outcome: completed` 结束，回执正文自己写着「周报那一项本轮没有回报」，而 `H:\study\logs\weekly\2026-11-w44.md` 从未存在。整条记录里没有任何一处说「这项没做完」：`report` 就是 worker 的措辞，host 只是把它转述出去。
+
+修法（窄，只做一件 host 能看见的事）：`Tickets.end()` 在 `by === 'executor'` 且 `outcome` 为 `completed` 或 `merged` 时，把工单自己的话（标题 + 来源 trigger 正文 + 各 trigger input 正文）过一遍，取出「创建类动词 + 文件名（+ 绝对路径）」组合出的路径，用注入的 `exists` 检查；一个都不在盘上时，把 `ended.reason` 记成 `completed, but <路径> was not written`，并向来源会话发一条 notice 说明「说做完了，但文件不在，说继续可以重试」。
+
+判断口径（都是坑）：
+- **删掉检查必须让测试变红**。加完两条用例后把 `this.unproduced(ticket)` 换成 `[]` 复跑，正好 1 红 1 绿。
+- **`exists` 必须是注入的**，默认不检查。若默认接 `existsSync`，全套测试里那些假路径（`C:\ws\...`）会集体触发告警，把 testing 变成 noise。
+- **工单的「原话」不在 inputs 里**。`create()` 只把来源 trigger 放进 `origin`，`triggersOf(ticket)` 只看得到后来的 trigger input；第一版只读 `title + inputs`，于是 `H:\study` 这个目录从没进过 regex，reason 记成 `completed, but ok.txt was not written` —— 少了目录，报出来的路径根本不存在，等于没报。要同时读 `repo.triggers.get(ticket.origin.triggerId)`。
+- **notice 也走同一个来源 trigger**，同理会因为只看 inputs 而找不到渠道，静默不发。
+- **「一个文件存在就算过」**：请求常同时点出一个要读的输入和一个要写的输出（「读 DELIVERY.md 核对…」），逐个判会把读的文件当产出报缺。
