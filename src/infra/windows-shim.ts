@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Batch-file bodies for the worker CLI shims on Windows.
  *
  * `CreateProcess` runs only PE images, and `PATH` lookup there is driven by `PATHEXT`, so a POSIX-style extensionless
@@ -33,11 +33,52 @@ export function quoteBatch(value: string): string {
 }
 
 /**
+ * The prefix a Ticket's worker Session ID carries, mirroring `workerSessionId` in `executor/dsh.ts`.
+ *
+ * A shim uses it to tell the shell of a worker from any other shell in the same host: both inherit one process
+ * environment, so the session ID is the only thing that separates them.
+ */
+export const WORKER_SESSION_PREFIX = 'worker-'
+
+/**
+ * Lines that set `workerEnv` only when the calling shell belongs to a worker Session.
+ *
+ * The host's own environment no longer carries the isolated git configuration, because the operator's tools share it
+ * and a `useConfigOnly` gitconfig makes their commits fail. A worker's shell reaches it through this guard instead.
+ */
+function workerGuard(workerEnv: Record<string, string>): string[] {
+  const entries = Object.entries(workerEnv)
+  if (entries.length === 0) return []
+  const length = WORKER_SESSION_PREFIX.length
+  return [
+    `if /I "!DSH_SESSION_ID:~0,${length}!"=="${WORKER_SESSION_PREFIX}" (`,
+    ...entries.map(([name, value]) => `  set "${name}=${value.replace(/%/g, '%%')}"`),
+    ')',
+  ]
+}
+
+/** The lines that drop the shim's own directory from `PATH`, so a body resolves the real program instead of itself. */
+const stripShimDirectory = [
+  // `%~dp0` ends in a separator; trimming it makes it comparable with a `PATH` entry.
+  'set "DSH_SHIM_SELF=%~dp0"',
+  'if defined DSH_SHIM_SELF if "!DSH_SHIM_SELF:~-1!"=="\\" set "DSH_SHIM_SELF=!DSH_SHIM_SELF:~0,-1!"',
+  // `%PATH:;=" "%` turns each entry into a quoted word, so `%%~P` strips the quotes and a space in a path survives.
+  'set "DSH_SHIM_REST="',
+  'for %%P in ("%PATH:;=" "%") do (',
+  '  if /I not "%%~P"=="!DSH_SHIM_SELF!" if not "%%~P"=="" set "DSH_SHIM_REST=!DSH_SHIM_REST!;%%~P"',
+  ')',
+  'if defined DSH_SHIM_REST set "PATH=!DSH_SHIM_REST:~1!"',
+  'set "DSH_SHIM_REST="',
+  'set "DSH_SHIM_SELF="',
+]
+
+/**
  * Builds the body that removes the shim directory from `PATH` and runs `program` with the caller's arguments.
  * @param program - absolute path of the real CLI, as the deployment configured it.
  * @param shimDir - directory holding this shim, removed from `PATH` so a wrapper reaches the real program.
+ * @param workerEnv - variables set only when the calling shell belongs to a worker Session.
  */
-export function forwardingBody(program: string, shimDir: string): string {
+export function forwardingBody(program: string, shimDir: string, workerEnv: Record<string, string> = {}): string {
   // The two paths in this body are written into the batch file, and `cmd.exe` reads a batch file in the console code
   // page rather than as UTF-8. A path outside ASCII would therefore arrive as `?`, so the shim's own directory comes
   // from `%~dp0`, which `cmd` resolves itself, and the program comes from the argument the generated name carries.
@@ -46,17 +87,8 @@ export function forwardingBody(program: string, shimDir: string): string {
   return [
     '@echo off',
     'setlocal EnableExtensions EnableDelayedExpansion',
-    // `%~dp0` ends in a separator; trimming it makes it comparable with a `PATH` entry.
-    'set "DSH_SHIM_SELF=%~dp0"',
-    'if defined DSH_SHIM_SELF if "!DSH_SHIM_SELF:~-1!"=="\\" set "DSH_SHIM_SELF=!DSH_SHIM_SELF:~0,-1!"',
-    // `%PATH:;=" "%` turns each entry into a quoted word, so `%%~P` strips the quotes and a space in a path survives.
-    'set "DSH_SHIM_REST="',
-    'for %%P in ("%PATH:;=" "%") do (',
-    '  if /I not "%%~P"=="!DSH_SHIM_SELF!" if not "%%~P"=="" set "DSH_SHIM_REST=!DSH_SHIM_REST!;%%~P"',
-    ')',
-    'if defined DSH_SHIM_REST set "PATH=!DSH_SHIM_REST:~1!"',
-    'set "DSH_SHIM_REST="',
-    'set "DSH_SHIM_SELF="',
+    ...stripShimDirectory,
+    ...workerGuard(workerEnv),
     // Delayed expansion makes `!` syntax, and the forwarded arguments are raw text from the caller. Turning it off
     // before the `%*` line keeps a caller's `!` intact; the strip above is the only step that needs it.
     'setlocal DisableDelayedExpansion',

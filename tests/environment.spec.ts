@@ -79,7 +79,7 @@ describe('worker shims', () => {
     expect(await stderrOf(join(bin, shimFile('personal-gh')), []))
       .toBe('personal-gh is blocked in this installation; use gh, which acts as agent-bot.')
   })
-  it('keep `gh` and `lark-cli` working, and shim no `git`, when the blocked commands name the commands workers need', async () => {
+  it('keep `gh`, `lark-cli` and `git` itself, when the blocked commands name the commands workers need', async () => {
     const gh = program(join(dir), 'gh-agent', `process.stdout.write(process.argv.slice(2).join(' '))`)
     const lark = program(join(dir), 'lark-bot', `process.stdout.write(process.argv.slice(2).join(' '))`)
     const base = testDeployment()
@@ -87,20 +87,39 @@ describe('worker shims', () => {
     const bin = workerBin(dir)
     expect([(await run(join(bin, shimFile('gh')), ['api', 'user'])).stdout, (await run(join(bin, shimFile('lark-cli')), ['im'])).stdout])
       .toEqual(['api user', 'im'])
-    expect(readdirSync(bin)).not.toContain('git')
+    // `git` carries the isolated configuration for a worker's shell, so it is shimmed whatever the blocked list says.
+    expect(readdirSync(bin).sort()).toEqual([shimFile('gh'), shimFile('git'), shimFile('lark-cli')].sort())
+    expect(readFileSync(join(bin, shimFile('git')), 'utf8')).not.toContain('is blocked')
+  })
+  it("gives the isolated git configuration to a worker's shell and to no other shell in the host", async () => {
+    await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), [])
+    const bin = workerBin(dir)
+    const path = pathEntry(bin, ...systemPath(), process.env.PATH ?? '')
+    // An empty home directory, so no operator gitconfig can name an origin and confuse the comparison.
+    const home = join(dir, 'home'); mkdirSync(home)
+    const env = { PATH: path, PATHEXT: process.env.PATHEXT, HOME: home, USERPROFILE: home }
+    // `--show-origin` quotes a path and doubles its backslashes, so both sides are read in the same spelling.
+    const plain = (value: string): string => value.replaceAll('"', '').replaceAll('\\\\', '\\')
+    const origins = async (sessionId: string): Promise<string> =>
+      plain(await collect(join(bin, shimFile('git')), ['config', '--list', '--show-origin'], { ...env, DSH_SESSION_ID: sessionId }))
+    // A worker's shell reads the deployment's gitconfig, which demands an explicit identity.
+    expect(await origins('worker-t1')).toContain(plain(workerGitConfig(dir)))
+    // The operator's own Session reads their own configuration: the host's environment holds none of this, and the
+    // shim applies it only where the Session says it is a worker's.
+    expect(await origins('session-t1')).not.toContain(workerGitConfig(dir))
   })
   it('treat a blocked name that differs only in case as the command workers need', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir, feishu: undefined }), ['GH', 'git'])
     // `GH` is the reserved `gh` on Windows, where command names compare case-insensitively; POSIX keeps them distinct.
     const bin = workerBin(dir)
-    if (isWindows) expect(readdirSync(bin).sort()).toEqual(['gh.cmd', 'lark-cli.cmd'])
-    else expect(readdirSync(bin).sort()).toEqual(['GH', 'gh', 'lark-cli'])
+    if (isWindows) expect(readdirSync(bin).sort()).toEqual(['gh.cmd', 'git.cmd', 'lark-cli.cmd'])
+    else expect(readdirSync(bin).sort()).toEqual(['GH', 'gh', 'git', 'lark-cli'])
   })
   it('replace only what dsh-superagent wrote and refuse anything else in its places', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), ['old-cli'])
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
     const bin = workerBin(dir)
-    expect(readdirSync(bin).sort()).toEqual([launcherName('gh'), launcherName('lark-cli')].sort())
+    expect(readdirSync(bin).sort()).toEqual([launcherName('gh'), launcherName('git'), launcherName('lark-cli')].sort())
     // A file that merely contains the marker on a later line, and a foreign gitconfig, are both rejected.
     const notes = join(bin, 'notes')
     writeFileSync(notes, `notes\nmore\n${readFileSync(join(bin, launcherName('gh')), 'utf8').split(/\r?\n/)[1]}\n`)
@@ -123,7 +142,7 @@ describe('worker shims', () => {
     legacy(join(workerBin(dir), shimFile('older-cli')), 'dsh-freelancer')
     legacy(workerGitConfig(dir), 'dsh-go')
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual([launcherName('gh'), launcherName('lark-cli')].sort())
+    expect(readdirSync(workerBin(dir)).sort()).toEqual([launcherName('gh'), launcherName('git'), launcherName('lark-cli')].sort())
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toContain('Written by dsh-superagent')
   })
 })

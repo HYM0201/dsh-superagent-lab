@@ -10,8 +10,8 @@ import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
-import { isWindows, joinPath, mergeEnv, spawnArgv } from './process.ts'
-import { batchName, forwardingBody, refusalFor } from './windows-shim.ts'
+import { isWindows, joinPath, mergeEnv, resolveProgram, spawnArgv } from './process.ts'
+import { batchName, forwardingBody, refusalFor, WORKER_SESSION_PREFIX } from './windows-shim.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
@@ -23,6 +23,15 @@ export const workerGitConfig = (stateDir: string): string => join(stateDir, 'wor
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const gitQuote = (value: string): string => `"${value.replace(/[\\"]/g, char => `\\${char}`)}"`
 export const credentialHelper = (cli: string): string => `!${shellQuote(cli)} auth git-credential`
+
+/** POSIX counterpart of the Windows worker guard: exports `workerEnv` only for a shell whose Session is a worker's. */
+const workerCase = (workerEnv: Record<string, string>): string => [
+  `case "\${DSH_SESSION_ID:-}" in`,
+  `  ${WORKER_SESSION_PREFIX}*)`,
+  ...Object.entries(workerEnv).map(([name, value]) => `    export ${name}=${shellQuote(value)}`),
+  '    ;;',
+  'esac',
+].join('\n')
 
 export function sameDirectory(a: string, b: string): boolean {
   const real = (path: string): string => { try { return realpathSync(path) } catch { return resolve(path) } }
@@ -116,6 +125,15 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   const refuse = (message: string): string => isWindows ? refusalFor(message) : `echo ${shellQuote(message)} >&2\nexit 1`
   // Without a GitHub connection the shim still exists and says so: a worker that runs gh learns the deployment has
   // none, instead of reaching whatever gh the operator's own PATH happens to hold.
+  // `git` is not redirected to another program the way gh and lark-cli are; its shim exists only to give the isolated
+  // configuration to a worker's shell. A shell that is not a worker's runs the operator's own git with their own
+  // configuration, which is why the host's environment no longer names it. The real program is resolved here, before
+  // this shim can be reached by name, and a machine without git keeps the earlier behavior of no shim at all.
+  const worker = workerShellVariables(stateDir)
+  try {
+    const real = resolveProgram('git', { exclude: dir })
+    await shim('git', isWindows ? forwardingBody(real, dir, worker) : `${withoutShims}\n${workerCase(worker)}\nexec ${shellQuote(real)} "$@"`)
+  } catch { /* No git on this machine: setup reports that through its own check, and a shim would only hide it. */ }
   await shim('gh', github ? run(github.cli) : refuse('gh is unavailable: this installation has no GitHub connection.'))
   await shim('lark-cli', feishu ? run(feishu.cli) : refuse('lark-cli is unavailable: this installation has no Feishu bot.'))
   // A Windows comparison of command names is case-insensitive, so `GH` cannot slip a reserved name past the check.
@@ -138,8 +156,34 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n') + '\n')
 }
 
-/** Applies environment overrides and prepends worker shims to `process.env.PATH`, returning a restore callback. */
-export function applyEnvironment(variables: Record<string, string | undefined>, stateDir: string, path: string): () => void {
+/**
+ * The part of `agentVariables` a worker's own shell needs, which no shim can carry for it: the isolated git
+ * configuration, the disabled prompts, and an empty askpass.
+ *
+ * The host's environment cannot hold these. Every Session in one host inherits one `process.env`, so a
+ * `GIT_CONFIG_GLOBAL` set for workers also reaches the operator, whose commits then fail against a gitconfig that
+ * demands an identity. The `git` shim applies these instead, and only to a shell whose `DSH_SESSION_ID` names a
+ * worker Session.
+ */
+export function workerShellVariables(stateDir: string): Record<string, string> {
+  return { GIT_CONFIG_GLOBAL: workerGitConfig(stateDir), GIT_CONFIG_NOSYSTEM: '1', GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' }
+}
+
+/** The variables that are safe to share with every shell in the host: they clear what a worker must not inherit, and change nothing a person runs. */
+export function hostVariables(stateDir: string): Record<string, string | undefined> {
+  const shared: Record<string, string | undefined> = { ...agentVariables(stateDir) }
+  for (const name of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ASKPASS', 'GIT_TERMINAL_PROMPT']) delete shared[name]
+  return shared
+}
+
+/**
+ * Applies the shared variables and prepends worker shims to `process.env.PATH`, returning a restore callback.
+ *
+ * `PATH` has to be shared: the model shell tools spawn their children from one process environment and offer no
+ * per-session channel for it (their managed `DSH_*` registry accepts no other name). The isolated git configuration is
+ * applied by the `git` shim instead, which is what keeps the operator's own git intact.
+ */
+export function applyShimPath(variables: Record<string, string | undefined>, stateDir: string, path: string): () => void {
   const shimmed = joinPath([workerBin(stateDir), path])
   // Windows carries `PATH` and `Path` as one key; dropping both leaves a child with exactly the entry we set.
   const values = mergeEnv({ PATH: undefined, ...isWindows ? { Path: undefined } : {} } as Record<string, string | undefined>, { ...variables, PATH: shimmed })
@@ -168,7 +212,10 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
 export async function verifyEnvironment(deployment: Pick<Deployment, 'github' | 'stateDir'>, subprocess: SubprocessRuntime, signal: AbortSignal): Promise<void> {
   const { github, stateDir } = deployment
   // `-z` separates fields with NUL and never quotes paths.
-  const helpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => '')).split('\0')
+  // The worker environment is passed explicitly: setup no longer puts it in the host's own `process.env`, and this
+  // check asks what a worker's git would read, not what the host's git reads.
+  const env = { ...workerShellVariables(stateDir), PATH: joinPath([workerBin(stateDir), process.env.PATH ?? '']) }
+  const helpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)]), env).catch(() => '')).split('\0')
   const expected = github ? [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ''] : ['']
   if (helpers.join('\0') !== expected.join('\0')) throw new SetupError('gitTooOld')
 }

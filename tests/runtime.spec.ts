@@ -991,21 +991,22 @@ it('runs setup again while the Feishu bot check failed, and restores the process
   const broken = await restart()
   await broken.ready
   expect(broken.setupProblem).toMatchObject({ place: 'deployment', code: 'gitTooOld' })
-  // Restoration gives back whatever the process held before, and a host that is running a Ticket already holds its
-  // worker environment; an absolute value would assert the machine, not this code. That this run's value is gone is
-  // the property the test guards.
+  // The isolated git configuration is never written into the host's environment: it reaches a worker through the git
+  // shim, keyed on the Session, so a person's own git keeps their configuration and their commits still work. What the
+  // process may already hold belongs to the machine it runs on, so the property guarded here is that this run put
+  // nothing there — an absolute absence would assert the machine instead of the code.
   expect(process.env.GIT_CONFIG_GLOBAL).not.toBe(workerGitConfig(directory))
   expect(process.env.PATH?.split(':')).not.toContain(join(directory, 'worker-bin'))
 })
 
 it('writes worker shims and the agent environment from the configuration only, and restores the environment on stop', async () => {
   const bin = join(directory, 'worker-bin')
-  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'lark-cli'))
+  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'git', 'lark-cli'))
   expect(readFileSync(join(bin, shimName('lark-cli')), 'utf8')).toContain(BOT())
   runtime.store.saveSettings({ ...runtime.store.settings(), executor: { ...runtime.store.settings().executor, blockedCommands: ['personal-gh'] } })
   const next = await restart({}, { feishu: null })
   await next.ready
-  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'lark-cli', 'personal-gh'))
+  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'git', 'lark-cli', 'personal-gh'))
   expect(readFileSync(join(bin, shimName('personal-gh')), 'utf8')).toContain('personal-gh is blocked in this installation; use gh, which acts as agent-bot.')
   expect(readFileSync(join(bin, shimName('lark-cli')), 'utf8')).toContain('lark-cli is unavailable: this installation has no Feishu bot.')
   expect(readFileSync(join(bin, shimName('gh')), 'utf8')).toContain(AGENT())
@@ -1014,11 +1015,16 @@ it('writes worker shims and the agent environment from the configuration only, a
   const helper = credentialHelper(AGENT()).replaceAll('\\', '\\\\')
   expect(readFileSync(workerGitConfig(directory), 'utf8').replaceAll('\r\n', '\n').replaceAll('\t', ' '))
     .toContain(`[credential "https://github.com"]\n helper = "${helper}"`)
-  expect(process.env).toMatchObject({ GIT_CONFIG_GLOBAL: workerGitConfig(directory), GIT_CONFIG_NOSYSTEM: '1' })
+  expect(process.env.GIT_CONFIG_GLOBAL).not.toBe(workerGitConfig(directory))
   expect(process.env.GIT_AUTHOR_NAME).toBeUndefined()
+  // The git shim is where a worker's shell is given the isolated configuration, and reads it back here.
+  const shim = readFileSync(join(bin, shimName('git')), 'utf8')
+  expect(shim).toContain(workerGitConfig(directory))
+  expect(shim).toContain('DSH_SESSION_ID')
+  expect(shim).toContain('worker-')
   expect(process.env.PATH?.split(isWindows ? ';' : ':')[0]).toBe(bin)
   await next.stop()
-  // See the note in the setup-failure test above: the value that was there before, not necessarily nothing.
+  // See the note in the setup-failure test above: nothing this run set survives the restore.
   expect(process.env.GIT_CONFIG_GLOBAL).not.toBe(workerGitConfig(directory))
   expect(process.env.PATH?.split(isWindows ? ';' : ':')).not.toContain(bin)
 })
@@ -1037,9 +1043,9 @@ it('rewrites the blocked-command shims when the Executor settings change them, w
   const bin = join(directory, 'worker-bin')
   const save = (blockedCommands: string[]) => runtime.settings.save('executor', { ...runtime.store.settings().executor, blockedCommands }, runtime.store.blockRevision('executor'), 'panel')
   expect(await save(['personal-gh'])).toMatchObject({ saved: true, restarting: false })
-  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'lark-cli', 'personal-gh'))
+  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'git', 'lark-cli', 'personal-gh'))
   await save([])
-  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'lark-cli'))
+  expect(readdirSync(bin).sort()).toEqual(shimNames('gh', 'git', 'lark-cli'))
   // The commands workers need cannot be blocked.
   await expect(save(['gh'])).rejects.toThrow()
   expect(restarts).not.toHaveBeenCalled()

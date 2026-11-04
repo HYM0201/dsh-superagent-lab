@@ -457,3 +457,23 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 - **工单的「原话」不在 inputs 里**。`create()` 只把来源 trigger 放进 `origin`，`triggersOf(ticket)` 只看得到后来的 trigger input；第一版只读 `title + inputs`，于是 `H:\study` 这个目录从没进过 regex，reason 记成 `completed, but ok.txt was not written` —— 少了目录，报出来的路径根本不存在，等于没报。要同时读 `repo.triggers.get(ticket.origin.triggerId)`。
 - **notice 也走同一个来源 trigger**，同理会因为只看 inputs 而找不到渠道，静默不发。
 - **「一个文件存在就算过」**：请求常同时点出一个要读的输入和一个要写的输出（「读 DELIVERY.md 核对…」），逐个判会把读的文件当产出报缺。
+## 41 宿主只有一个 process.env，所以隔离只能按会话在 shim 里做
+
+§38 记的是现象：工单在跑时，宿主自己的 `process.env` 被换成了 worker 环境，操作者的 `git commit` 和 `gh` 都跟着变。当时的修法是只改测试（断言「我设的那个值不在了」而不是「世界上没有」），把病根留着。这一轮动了病根，结论和最初的计划完全不同。
+
+**为什么原计划不成立**：`D:dshesourcesappdsh
+ode_modules@deepseek-aidsh-shell-envlibindex.js` 只提供 `DSH_*` 命名空间，`register({ name, variables, resolve })` 的 key 必须以 `DSH_` 开头且不能占用 `DSH_HOME/DSH_SHELL/DSH_SESSION_ID/DSH_PROFILE/DSH_PROFILE_DIR`（第 64-66 行），承载不了 `PATH` 或 `GIT_CONFIG_GLOBAL`；`dsh-tool-pwsh` 的 `execute` 只把 `dshEnv: ctx.shellEnv.collect(exec)` 放进 request（`lib/index.js:642`），不带 `env`；`dsh-pwsh-local` 真正 spawn 时是 `env: { ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv }`（`lib/index.js:223-226`），底座来自 `dsh-subprocess` 的 `scrubbedParentEnv()`（`lib/index.js:50-56`，取 `process.env` 去掉 `/KEY|PASSWORD|SECRET|TOKEN/i` 与 `DSH_*`）。也就是说：一个宿主里的所有会话共用一个 `process.env`，子进程继承它，「把 worker 环境只给 worker」在环境变量这一层做不到。`PATH` 尤其必须共享——没有 per-session 通道。
+
+**改成的做法**：让 `git` 也有 shim，由 shim 按 `DSH_SESSION_ID` 决定要不要注入隔离配置。worker 会话 id 是确定的 `worker-<ticketId>`（`src/executor/dsh.ts` 的 `workerSessionId`），所以 shim 里一句 `if /I "!DSH_SESSION_ID:~0,7!"=="worker-" (` 就够；POSIX 侧是 `case "${DSH_SESSION_ID:-}" in worker-*)`。宿主环境只保留共用部分（`hostVariables`，即清空 `GH_TOKEN/GIT_LOCATION/GIT_AUTHOR_*` 这些屏障项），隔离配置改由 `workerShellVariables` 交给 shim。
+
+**坑（都踩过）**：
+- **`%%~$PATH:I` 不能用来运行时解析 git**。写完 `resolvingBody` 后测试报 `'"E:\Git"' 不是内部或外部命令`、exit 9009：`cmd` 的 PATH 搜索对「名字不带扩展名」的行为和 `where` 不一致，而且在已改写过的 PATH 上更容易失败。改成**写入时解析**：`resolveProgram('git', { exclude: dir })` 拿到绝对路径再写进批处理，和 `gh` 的做法一致；解析不到就不写 shim（保持旧行为），由 setup 自己的 git 检查去报错。
+- **`--show-origin` 输出里的路径被加了引号并把反斜杠翻倍**（`file:"C:\\x\\worker-gitconfig"`）。断言 `.toContain(workerGitConfig(dir))` 会假红——我第一次就是这么红的。比较前把 `"` 去掉、`\\\\` 折回 `\\`。
+- **测试里 PATH 要带机器真实条目**。`systemPath()` 不含 git 的安装目录，只用它加 `worker-bin` 会让 shim 找不到 git，报 `git is not on this machine's PATH`。
+- **`GIT_CONFIG_GLOBAL` 不能再断言「绝对不存在」**。宿主进程里可能还留着上一版泄漏的值（本机当时就有 `E:\dsh\state\superagent\worker-gitconfig`），所以断言写成 `.not.toBe(workerGitConfig(本轮的 directory))`：能抓住「这次又写进去了」这个回归，又不会被机器现状误伤。
+- **`forwardingBody` 的 guard 必须放在 `setlocal DisableDelayedExpansion` 之前**，否则 `!DSH_SESSION_ID:~0,7!` 不再展开。
+- **guard 本身要先单独验**。我写了个只有 guard 的 `.cmd`，手工喂 `worker-t1` / `session-t1` 两次，确认前者能设值、后者不能，再去查别处——省掉一轮盲目怀疑。
+
+**反向验证**：把 `WORKER_SESSION_PREFIX` 从 `'worker-'` 改成 `'workerZ-'` 复跑，新用例立刻红（`expected 'file:E:\dsh\state\superagent\worker-g…' to contain 'C:\Windows\Temp\environment-…\wo…'`）；改回即绿。注意：直接删 `...workerGuard(workerEnv)` 那一行如果替换没命中（CRLF 与缩进），会得到假的「删了也不红」，所以改常量比删行更可靠。
+
+**判断方式**：想知道某个环境变量到底给了谁，别看代码注释，去看生成的 shim 文件——`writeEnvironment` 跑完后 `worker-bin\git.cmd` 里那段 `if /I ... worker-` 就是全部答案。

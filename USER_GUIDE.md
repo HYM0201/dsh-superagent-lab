@@ -339,29 +339,23 @@ content-type: application/json
 | **新会话先绑后不发** | 绑定新会话前先清空它的历史，否则历史消息会被重放成 Trigger（游标从 0 起） | 实测：建会话时发的一句「你不要回答」被读成 Trigger，判 `ignore` 才没出事 |
 | **软约束要放在系统提示** | 若某个会话只该「转交」不该「干活」，把规则写进该目录的 `AGENTS.md`，而不是发一句聊天 | `AGENTS.md` 在会话启动时进系统提示，早于任何注入；聊天消息要等 Eval 跑完（本机实测 2.5 秒 vs 13 秒） |
 
-### 5.5 你会遇到的环境副作用：worker 环境会漏进你自己的工具
+### 5.5 宿主环境的边界：哪些东西是全宿主共享的
 
-`src/infra/environment.ts:142` 的 `applyEnvironment` 在宿主启动时把 worker 环境写进**宿主进程自己的 `process.env`**，并保持到宿主结束（全仓只有一个调用点 `src/app/setup.ts:92`）。所以宿主起来之后，它派生的一切——包括你在里面跑的 `git`、`gh`、任何脚本——都带着这套环境。
+一个宿主里的所有会话共用同一个 `process.env`，子进程继承它，而 DSH 的 shell 工具没有 per-session 的环境变量通道（它提供的 `dsh-shell-env` 只收 `DSH_*` 命名空间）。所以「把 worker 环境隔离起来」只能在能按键判断的地方做，分两类：
 
-工单在跑时，从 DSH 里实测（2026-11-04 08:52）：
+| 项 | 现在怎么给 | 对你意味着 |
+|---|---|---|
+| `PATH` | **全宿主共享**（`worker-bin` 在最前） | 你在 DSH 里敲的命令名会先撞上 shim：`gh` 是 agent 账号、`blockedCommands` 里的命令名对你也生效 |
+| git 的隔离配置 | **只给 worker**：`worker-bin\git.cmd` 里有一句 `if /I "!DSH_SESSION_ID:~0,7!"=="worker-"` | 你自己的 `git commit` 用你自己的身份，不再需要 `-c user.name=…` |
 
-| 变量 / 命令 | 你看到的值 |
-|---|---|
-| `PATH` 第一段 | `E:\dsh\state\superagent\worker-bin` |
-| `GIT_CONFIG_GLOBAL` | `E:\dsh\state\superagent\worker-gitconfig` |
-| `git config --global user.name` | 空（worker gitconfig 里有 `useConfigOnly = true`） |
-| `Get-Command gh` | `...\worker-bin\gh.cmd` |
-| `gh api user --jq .login` | `HYM0201-agent` |
+第二条是 2026-11-04 改的（原来是把 `GIT_CONFIG_GLOBAL` 直接写进宿主环境，导致你自己的提交也失败）。机制细节和踩过的坑在 `docs/pitfalls.md` §41：worker 会话 id 是确定的 `worker-<ticketId>`，shim 按这个前缀判断；`PATH` 因为拿不到 per-session 通道，只能继续共享。
 
-三条实际后果，都要提前知道：
+仍然成立的两条后果：
 
-1. **在 DSH 里提交代码必须显式指定身份**：用 `git -c user.name=… -c user.email=… commit`，否则 `useConfigOnly` 会让它直接失败。这不是仓库坏了。
-2. **你的 `gh` 是 agent 账号**：想以自己身份操作，用绝对路径 `E:\Tools\GitHubCLI\bin\gh.exe`，并先清掉 `GH_CONFIG_DIR`。
-3. **命令黑名单对你也生效**：`blockedCommands` 里挡掉的命令名，在你自己的 shell 里也会命中拒绝 shim。
+1. **你的 `gh` 是 agent 账号**：想以自己身份操作，用绝对路径 `E:\Tools\GitHubCLI\bin\gh.exe`，并先清掉 `GH_CONFIG_DIR`。
+2. **命令黑名单对你也生效**：`blockedCommands` 里挡掉的命令名，在你自己的 shell 里也会命中拒绝 shim。
 
-这是设计取舍：worker 需要干净身份，而实现选了「在宿主进程上打一次补丁」而不是「每个子进程独立环境」。改它要动 setup 生命周期，不影响功能正确性，所以这里只记录、不改。
-
-顺带一个测试上的连带结论：正因为环境是宿主级的，`tests/runtime.spec.ts` 里那条「restore 之后 `GIT_CONFIG_GLOBAL` 应该是 `undefined`」的断言在宿主跑着工单时必然变红。正确断言是「这次运行设的值不在了」（`not.toBe(workerGitConfig(directory))`）——它守的是「stop 有没有还原」这个真回归；断言绝对值为 `undefined` 守的是机器状态，不是代码行为。详见 `docs/pitfalls.md` §38。
+顺带一个测试上的连带结论：宿主进程里可能残留上一版泄漏的 `GIT_CONFIG_GLOBAL`（本机就有），所以 `tests/runtime.spec.ts` 里断言的是「这次运行设的值不在了」（`not.toBe(workerGitConfig(directory))`），而不是绝对为 `undefined` —— 后者守的是机器状态，不是代码行为。详见 `docs/pitfalls.md` §38。
 
 ### 5.6 出事时查哪里
 
