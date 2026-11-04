@@ -1877,3 +1877,13 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
     await expect(save({ route: { code: [{ provider: 'p', model: 'm' }], writer: [{ provider: 'p', model: 'm' }], research: [], ops: [] } }, 'panel'))
       .resolves.toMatchObject({ saved: true })
   })
+
+  it('queues a candidate card, because an idle Session has no step to steer one into', async () => {
+    // A steered card only reaches a step that is already running. The main Session is idle between turns, so a steered
+    // card left the Eval unanswered for its whole deadline and the person's message ended as unavailable.
+    runtime.settings.save('eval', { ...runtime.store.settings().eval, mode: 'observe' }, runtime.store.blockRevision('eval'), 'panel')
+    await receive(feishu('3', '这个文案好奇怪，改成“浏览网页”吧', { mentions: [] }))
+    const cards = deliveries.mock.calls.map(([item]) => item).filter(item => item.text.includes('"kind":"candidate"'))
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.mode).toBe('queue')
+  })
