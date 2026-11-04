@@ -258,6 +258,8 @@ describe('settings migration', () => {
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', shell: 'auto', blockedCommands: [], shareDirectory: false,
         // A migration of settings written before routes existed lands on an empty route, so every kind runs on the main model.
         route: { code: [], writer: [], research: [], ops: [] } },
+      // Settings written before scheduling existed migrate to no entries, so nothing fires that a person did not name.
+      schedule: { entries: [] },
     })
     expect(migrateSettings(migrated)).toEqual(migrated)
   })

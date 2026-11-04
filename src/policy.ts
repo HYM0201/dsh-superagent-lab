@@ -157,6 +157,20 @@ export const ExecutorConfigSchema = z.object({
    */
   shareDirectory: z.boolean().default(false),
 }).strict()
+/** One time-of-day request a person scheduled; the Router turns it into a Trigger once a day. */
+export const ScheduleEntrySchema = z.object({
+  id: z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, 'Lower-case letters, digits and dashes'),
+  enabled: z.boolean().default(true),
+  /** Local time of day, `HH:MM`. */
+  daily: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A local time of day, HH:MM'),
+  /** What the person would have typed; it becomes the request the Gate sees. */
+  prompt: z.string().trim().min(1).max(LIMITS.schedulePrompt),
+}).strict()
+export type ScheduleEntry = z.infer<typeof ScheduleEntrySchema>
+export const ScheduleConfigSchema = z.object({
+  entries: z.array(ScheduleEntrySchema).max(LIMITS.scheduleEntries).default([]),
+}).strict()
+export type ScheduleConfig = z.infer<typeof ScheduleConfigSchema>
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
@@ -164,9 +178,10 @@ export const SettingsSchema = z.object({
   policy: PolicyConfigSchema.default(() => PolicyConfigSchema.parse({})),
   eval: EvalConfigSchema.default(() => EvalConfigSchema.parse({})),
   executor: ExecutorConfigSchema.default(() => ExecutorConfigSchema.parse({})),
+  schedule: ScheduleConfigSchema.default(() => ScheduleConfigSchema.parse({})),
 }).strict()
 export type Settings = z.infer<typeof SettingsSchema>
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | `source:${string}`
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'schedule' | `source:${string}`
 export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'
 

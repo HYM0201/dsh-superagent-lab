@@ -11,4 +11,7 @@ export const LIMITS = {
   promptMaxChars: { min: 1000, max: 1_000_000 },
   admissionContextMaxPages: { min: 1, max: 100 },
   admissionContextTimeoutMs: { min: 1, max: 90_000 },
+  // A scheduled request is a sentence a person would have typed, so it shares the rule instruction's room.
+  schedulePrompt: 2000,
+  scheduleEntries: 20,
 } as const

@@ -315,6 +315,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/core/memory.ts` | `MemoryRepositories`: the Store's repositories in memory, in the Store's order and with its nested rollback, for domain tests |
 | `src/core/index.ts` | The core's exports |
 | `src/app/runtime.ts` | The Runtime, the composition root, with its start and stop |
+| `src/app/schedule.ts` | `Schedule`: turns a settings entry into a person Trigger on the bound Session's Thread once a local day, remembering the day it fired so a restart does not repeat it |
 | `src/app/setup.ts` | Setup, and `setupChanged`, whether a save changes a field setup reads |
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
@@ -425,9 +426,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | Test | Covers |
 | --- | --- |
 | `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
+| `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again that day, again the next day, never when disabled or unbound, and names the same Trigger for the same day |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
-| `tests/artifacts.spec.ts` | The eport.json a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |
+| `tests/artifacts.spec.ts` | The `report.json` a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |
 | `tests/policy.spec.ts` | Source scope, the gate, the admission table, Mandate revalidation, the Policy version, settings migrations and assessment outcomes |

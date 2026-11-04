@@ -38,6 +38,8 @@ import { reviewModelFn, reviewRoute } from './review-model.ts'
 import { reviewSuspects } from './review-suspects.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
+import { dshSessions } from '../sources/dsh.ts'
+import { Schedule } from './schedule.ts'
 import { eventNotice, followupNotice } from './notices.ts'
 import { announcedNotices, evalNotice, type EvalNoticeHost } from './eval-notice.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
@@ -80,6 +82,8 @@ export class Runtime extends Service implements SourceHost {
   readonly outbox: Outbox
   readonly engine: Engine
   readonly passes: Passes
+  /** Fires the entries a person scheduled; set once the Router is constructed. */
+  private schedule?: Schedule
   readonly ready: Promise<void>
   private readonly board = new HealthBoard()
   private readonly runtimeHealth = this.board.claim('runtime', { state: 'starting', detail: '' })
@@ -183,6 +187,13 @@ export class Runtime extends Service implements SourceHost {
       const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
       const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
+      // Scheduled entries become ordinary person Triggers on the bound Session's Thread, so their acknowledgement and
+      // result arrive where the request would have come from if somebody had typed it.
+      this.schedule = new Schedule({ entries: () => store.settings().schedule.entries,
+        session: () => dshSessions(sources)[0],
+        fired: (entry, daily) => store.get(KV.schedule.fired(entry, daily)),
+        mark: (entry, daily, at) => store.set(KV.schedule.fired(entry, daily), at),
+        receive: trigger => passes.receive(trigger) })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
@@ -243,6 +254,7 @@ export class Runtime extends Service implements SourceHost {
     if (this.closing()) return
     this.executor.resume()
     this.passes.start()
+    this.schedule?.start()
     this.effects.start()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
@@ -353,7 +365,7 @@ export class Runtime extends Service implements SourceHost {
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
-    this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    this.closingFlag = true; this.schedule?.stop(); const passes = this.passes.stop(); this.stopped.abort()
     try {
       this.assessor.stop()
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]

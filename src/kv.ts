@@ -87,4 +87,9 @@ export const KV = {
    * It counts every message, including the model's, because that is what the stored log is indexed by.
    */
   dsh: { cursor: family<number, [session: string]>('dsh-cursor:') },
+  /**
+   * Schedule: when a scheduled entry last fired, keyed by the entry and its local day, so a second tick the same day
+   * leaves it alone and a restart does not repeat it. The value is the ISO time it fired at, for the log to read.
+   */
+  schedule: { fired: family<string, [entry: string, daily: string]>('schedule-fired:') },
 }
