@@ -169,7 +169,7 @@ export class MasterAssessor implements Assessor {
       if (candidate?.evalId !== evalId) return
       const result = await judge(candidate, this.controller.signal)
       if (this.host.engine.candidate(triggerId)?.evalId !== evalId) return
-      await this.decide(triggerId, result)
+      await this.record(triggerId, result)
     } catch (error) {
       // Left to the Session and to the Eval's own deadline, but never silently: a fallback that fails on every Eval looks
       // exactly like one that was never configured, and that is how it went unnoticed for a night.
@@ -350,6 +350,21 @@ export class MasterAssessor implements Assessor {
     if (outcome.kind === 'accept' && outcome.acknowledgement) outcome = { ...outcome, acknowledgement: checkedImText(outcome.acknowledgement) }
     const decision = this.host.engine.decide(triggerId, { ...outcome, evalId: candidate.evalId })
     return { state: decision.kind, ...(decision.ticketId ? { ticket_id: decision.ticketId } : {}), reason: reasonText(decision.reason) }
+  }
+  /**
+   * Records an outcome for a candidate the main Session never answered.
+   *
+   * Deliberately not `decide`: that one is the Session's own tool, and it refuses an explicit request because a Session
+   * is there to route it instead. When nothing routes it, refusing again decides nothing, and the Eval expires — which
+   * is exactly what a scheduled or directly addressed request did all night. So the outcome is computed here under the
+   * candidate's own strength, and `Engine.decide` still verifies it against the policy.
+   */
+  private async record(triggerId: string, result: z.infer<typeof AssessmentSchema>): Promise<void> {
+    const candidate = this.host.engine.candidate(triggerId)
+    if (!candidate) return
+    let outcome: AssessmentOutcome = assessmentOutcome(result, this.host.settings(), candidate.strength)
+    if (outcome.kind === 'accept' && outcome.acknowledgement) outcome = { ...outcome, acknowledgement: checkedImText(outcome.acknowledgement) }
+    this.host.engine.decide(triggerId, { ...outcome, evalId: candidate.evalId })
   }
   /** Aborts any in-flight thread context or repository read commands when the runtime stops. */
   stop(): void { this.controller.abort() }

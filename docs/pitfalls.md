@@ -636,3 +636,21 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 **判断方式**：看到「结果等了很久才出现」或者「她说过一句之后结果才冒出来」，先看投递模式，不要先怪模型慢。判据是会话历史里那条消息的 `surfaceOp` 是不是在下一条人的消息之后才有。
 
 **反例的边界**：`queue` 会真的起一轮，所以只给「人正等着的结果」用。回执（acknowledgement）不该发，提示（notice）只在需要人做事时才发——一条请求三次「已转交」是另一个坑（§47）。
+
+
+## 50. 兜底判不了「显式请求」，因为它复用了会话那条路
+
+判定卡投进会话没人读时，兜底（`src/app/assessment.ts` 的 `fallback`）会在 45 秒后用一次直判模型调用替它决定。这条路上有一个自己给自己下的绊子：`fallback` 原本调用 `decide(triggerId, result)`，而 `decide` 是主会话的工具实现，它经 `evalFor` 检查候选，遇到 `candidate.strength === 'explicit'` 就抛 `EXPLICIT`（"这是显式请求，应该用 orchestrator_route 路由，不是拿来判定的"）。
+
+于是所有 `addressed: 'direct'` 的消息——定时条目到点造出来的触发、@ 直呼——在兜底里必抛，被 `catch` 吞掉只留一行 console.error，Electron 宿主的 stdout 看不见。表现是「兜底从未生效」，而机制其实一直在跑。
+
+| 现场读数 | 值 |
+|---|---|
+| `thread.evaluating.strength` | `explicit`（`basis.via: 'addressed'`） |
+| `evaluating.deadline` | 比 `delivered` 晚 `eval.timeoutSeconds`，即 600 秒 |
+| 45 秒后 | 没有新 decision，`effect` 表空（成功即删） |
+| 会话文件 | 不增长（卡没被读） |
+
+改法：兜底改走 `record(triggerId, result)`——同样用 `assessmentOutcome(result, settings, candidate.strength)` 算结论、同样交给 `Engine.decide` 做策略校验，只是不经过那条「有会话在，让它去路由」的守卫。有会话时它仍然先答，兜底只在没人答时发言。
+
+判断方式：给兜底写测试时，只用一个 `inferred` 候选是不够的——那恰好是 `decide` 放行的形状。必须再加一条 `strength: 'explicit'` 的用例，否则这条路坏了整夜都不会红。

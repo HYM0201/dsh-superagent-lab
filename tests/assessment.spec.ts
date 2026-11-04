@@ -207,3 +207,29 @@ it('decides an Eval the main Session never answered, once, after its window', as
     vi.useRealTimers()
   }
 })
+
+it('decides an explicit request too, because no Session is there to route it', async () => {
+  // A scheduled or directly addressed message is explicit: the Session is expected to route it, and when the Session
+  // never runs a turn nothing does. The fallback must not refuse it the way the Session's own tool does.
+  vi.useFakeTimers()
+  try {
+    const answer = { decision: 'accept' as const,
+      rule_assessments: [{ rule_id: 'task', matched: true, reason: 'asked for work' },
+        { rule_id: 'maintenance', matched: false, reason: 'not a small fix' }],
+      direction: { implementation_requested: true, target_basis: 'specified' as const, requires_design_decision: false,
+        evidence: 'names the file to write' },
+      title: 'Write probe-p0.txt', scope: 'one file', reason: 'asked for work', intent_evidence: 'names the file to write',
+      worktree_name: 'probe-p0' }
+    const judge = vi.fn(async () => AssessmentSchema.parse(answer))
+    const s = setup('explicit', undefined, undefined, judge)
+    s.engine.receive(issue(1))
+    s.engine.evaluateDue()
+    expect(s.engine.candidate('issue-1')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(MasterAssessor.FALLBACK_MS + 1000)
+    expect(judge).toHaveBeenCalledTimes(1)
+    expect(s.engine.candidate('issue-1')).toBeUndefined()
+    expect(s.repo.tickets.list()).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
