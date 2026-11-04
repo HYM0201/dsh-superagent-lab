@@ -590,3 +590,31 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 判断方式：`tests/runtime.spec.ts` 的「queues a candidate card, because an idle Session has no step to steer one into」直接断言投递模式是 `queue`——把它改回 `steer` 就红。
 
 顺带记住：**重启宿主不能修这个**。重启只清掉积压，判定照样把卡 steer 到一个刚启动、还没跑的会话里，所以 22:36 那次重启后第一条探针仍然三连超时。机器状态不是原因，投递模式才是。
+
+## 49. 判定卡送进会话，会话却不跑：判定不能只有会话一条路
+
+一条消息进来后，`MasterAssessor` 把候选卡经 `AgentDelivery.send(..., 'queue')` 投给主会话，投递返回成功，
+`candidateDelivered` 立刻开始计 120 秒。三次重投用尽，评估以 `unavailable / timeout` 结束 —— 人只看到一句
+「已转交」，之后什么都没有。
+
+现场证据（2026-11-04 23:04–23:14，宿主 23:01:01 启动）：
+
+| 观察点 | 读数 |
+| --- | --- |
+| `effect` 表 | 空 —— `src/app/effects.ts` 成功即删行，说明投递没抛错 |
+| health | `assessment: ready, Nothing waiting` —— 卡送出后 340 毫秒就记「处理完」 |
+| 会话文件 | 最后一次写入正好是那条「评估超时」通知，之后再无写入 |
+| 会话投影缓存 `inbox` | `next-turn` 为空，`next-step` 里躺着没人消费的 notice |
+| `sessionStats` | `turns: 8`，停在 22:36 那轮 |
+
+结论：卡确实投出去了，但会话 agent 没有为它起一轮。`dsh-agent-loop` 的 `wakeDriver` 只在 `phase.kind === 'idle'`
+时才会 `kick()`，而 `kick()` 的 `catch (_error) {}` 会把异常吞掉、不留日志 —— 于是「没跑」和「跑起来立刻失败」
+在现场完全一样，两种都表现为「卡在队列里没人读」。
+
+判断方式：投递返回成功不等于被读。要看「会话有没有为它开一轮」——会话文件的最后写入时间、`sessionStats.turns`
+是否增加、投影缓存 `next-turn` 是否还有这条 —— 三者都不动，就是没人读。
+
+做法：判定不能只依赖会话醒着。`MasterAssessor` 现在在投递之后（以及请求入队时）挂一个
+`FALLBACK_MS = 45_000` 的兜底：到点仍未被判定，就用 `src/app/assess-model.ts` 直接调一次模型得出同一个
+`Assessment`，再走同一条 `decide` → `assessmentOutcome`。回退比会话弱（不读线程、不读仓库），所以只作兜底，
+会话仍优先；判定前重新确认 eval 仍是同一次，避免覆盖会话迟到的答案。

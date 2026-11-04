@@ -78,6 +78,13 @@ export interface AssessorHost {
    */
   deliver(requestId: string, text: string, mode: 'queue' | 'steer'): Promise<void>
   candidateCard(candidate: Candidate): Promise<Record<string, unknown>>
+  /**
+   * Decides an Eval without the main Session, for when the Session never runs a turn for the card.
+   *
+   * Absent means no fallback: an Eval then depends on the Session alone, and the card of a Session that is closed,
+   * asleep or wedged is never read.
+   */
+  judge?(candidate: Candidate, signal: AbortSignal): Promise<z.infer<typeof AssessmentSchema>>
 }
 
 /** Schema for bounded context or repository read requests during an active evaluation (`orchestrator_eval_read`). */
@@ -107,6 +114,8 @@ export class MasterAssessor implements Assessor {
   /** Per-evaluation read caches and thread contexts, keyed by `evalId`. */
   private readonly evals = new Map<string, EvalReads>()
   private readonly controller = new AbortController()
+  /** Pending fallback deadlines, by `evalId`. */
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Registers the handler that relays each Eval's candidate card, which a link lookup may delay for seconds. */
   constructor(private readonly host: AssessorHost) {
     // Start the evaluation deadline only after the main Session receives the candidate card, so a busy Session does not consume evaluation time.
@@ -116,14 +125,54 @@ export class MasterAssessor implements Assessor {
       // Queued, not steered: a candidate card asks the Session to open an Eval, and an idle Session has no step to steer into.
       await this.host.deliver(`candidate:${evalId}`, JSON.stringify({ kind: 'candidate', ...await this.host.candidateCard(candidate) }), 'queue')
       this.host.engine.candidateDelivered(evalId)
+      // The Session has the card now; the window for answering it starts here.
+      this.arm(evalId, triggerId)
     }, { limit: () => host.paused() ? 0 : 4 })
   }
   /** Enqueues an `assessment` effect to deliver `candidate`'s card to the main Session. */
-  request(candidate: Candidate): void { this.host.effects.enqueue('assessment', candidate.evalId, { triggerId: candidate.triggers[0]!.id }) }
+  request(candidate: Candidate): void {
+    this.host.effects.enqueue('assessment', candidate.evalId, { triggerId: candidate.triggers[0]!.id })
+    // Armed before delivery too: an effect that keeps failing would otherwise leave the Eval to its deadline alone.
+    this.arm(candidate.evalId, candidate.triggers[0]!.id)
+  }
+  /** How long the main Session gets with the card before the fallback decides instead. */
+  static readonly FALLBACK_MS = 45_000
+  /** Starts, or restarts, the fallback deadline for `evalId`; does nothing when no fallback is configured. */
+  private arm(evalId: string, triggerId: string): void {
+    if (!this.host.judge) return
+    this.disarm(evalId)
+    const timer = setTimeout(() => { void this.fallback(evalId, triggerId) }, MasterAssessor.FALLBACK_MS)
+    ;(timer as { unref?: () => void }).unref?.()
+    this.timers.set(evalId, timer)
+  }
+  /** Drops a pending fallback deadline. */
+  private disarm(evalId: string): void {
+    const timer = this.timers.get(evalId)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    this.timers.delete(evalId)
+  }
+  /**
+   * Decides an Eval the main Session has not answered, using the configured judgement call.
+   *
+   * A failure here is silent on purpose: the Session may still answer, and its deadline still ends the Eval. What this
+   * must not do is decide twice — the Eval is re-read before the outcome is recorded, so a late Session answer wins.
+   */
+  private async fallback(evalId: string, triggerId: string): Promise<void> {
+    this.timers.delete(evalId)
+    const judge = this.host.judge
+    const candidate = this.host.engine.candidate(triggerId)
+    if (!judge || candidate?.evalId !== evalId) return
+    try {
+      const result = await judge(candidate, this.controller.signal)
+      if (this.host.engine.candidate(triggerId)?.evalId !== evalId) return
+      await this.decide(triggerId, result)
+    } catch { /* Left to the Session and to the Eval's own deadline. */ }
+  }
   /** Whether `evalId` is still the active evaluation for `trigger`. */
   private live(evalId: string, trigger: Trigger): boolean { return this.host.engine.candidate(trigger.id)?.evalId === evalId }
   /** Drop an Eval's context and reads once it finishes; any running load for it discards its result. */
-  release(evalId: string): void { this.evals.delete(evalId) }
+  release(evalId: string): void { this.disarm(evalId); this.evals.delete(evalId) }
   /** Resolve the active evaluation for a trigger; historical triggers have none, and explicit requests are routed instead. */
   private evalFor(triggerId: string): { candidate: Candidate; trigger: Trigger } {
     const candidate = this.host.engine.candidate(triggerId)

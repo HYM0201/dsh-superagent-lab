@@ -13,7 +13,7 @@ import { SourceRegistry } from '../src/sources/registry.ts'
 
 /** Assessor fixture backed by in-memory repositories and fake GitHub Issue and file reads. */
 function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.from({ length: 5 }, (_, i) => `comment ${i}`),
-  threadContext?: AssessorHost['threadContext']) {
+  threadContext?: AssessorHost['threadContext'], judge?: AssessorHost['judge']) {
   const comments = bodies.map((body, i) => ({ id: i, html_url: `https://github.com/acme/widgets/issues/1#c${i}`,
     user: { login: 'bob' }, created_at: '2026-09-09T00:00:00Z', body }))
   const gate = { issue: undefined as Promise<void> | undefined }
@@ -40,6 +40,7 @@ function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.fr
     get engine() { return engine }, commands, deployment: testDeployment(), settings: () => SettingsSchema.parse({}),
     threadContext: threadContext ?? (trigger => sources.threadContext(trigger)),
     effects: { enqueue: () => {}, handle: () => {} }, paused: () => false, deliver: async () => {}, candidateCard: async candidate => ({ eval_id: candidate.evalId }),
+    ...(judge ? { judge } : {}),
   }
   const assessor = new MasterAssessor(host)
   const policy: Policy = { version: 'v1', paused: false, evalTimeoutMs: 600_000, gate: () => ({ admissible: true, strength, basis: { via: 'followup' } }),
@@ -180,4 +181,29 @@ it('lets the main Session read on from the cursor its loaded window ends with, a
   s2.engine.receive(long); s2.engine.receive({ ...issue(3), threads: issue(1).threads }); s2.engine.evaluateDue()
   const other = await s2.assessor.context('issue-3', signal) as { batch: Record<string, unknown>[] }
   expect(other.batch).toEqual([expect.objectContaining({ trigger_id: 'long', chars: long.text.length, read: 'trigger/long' })])
+})
+
+it('decides an Eval the main Session never answered, once, after its window', async () => {
+  vi.useFakeTimers()
+  try {
+    const answer = { decision: 'ignore' as const,
+      rule_assessments: [{ rule_id: 'task', matched: false, reason: 'plain chat' },
+        { rule_id: 'maintenance', matched: false, reason: 'plain chat' }],
+      direction: { implementation_requested: false, target_basis: 'undetermined' as const, requires_design_decision: false,
+        evidence: 'plain chat' },
+      title: 'nothing', scope: 'none', reason: 'plain chat' }
+    const judge = vi.fn(async () => AssessmentSchema.parse(answer))
+    const s = setup('inferred', undefined, undefined, judge)
+    s.engine.receive(issue(1))
+    s.engine.evaluateDue()
+    expect(s.engine.candidate('issue-1')).toBeDefined()
+    // The Session's window is respected: nothing is decided while it may still answer.
+    await vi.advanceTimersByTimeAsync(MasterAssessor.FALLBACK_MS - 1000)
+    expect(judge).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(judge).toHaveBeenCalledTimes(1)
+    expect(s.engine.candidate('issue-1')).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
 })
