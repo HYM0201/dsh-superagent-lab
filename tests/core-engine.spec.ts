@@ -324,6 +324,8 @@ describe('subscription fan-out', () => {
     const decision = accepted(h)
     const ticket = h.repo.tickets.get(decision.ticketId!)!
     h.engine.receive({ ...resumes('2', { actor: member }), text: '再建一个文件' }); h.pump()
+    // A request the schedule raised is a person's for authorization, but nobody is waiting on this ending.
+    h.engine.receive(trigger('4', { text: '把周报写好', meta: { scheduled: 'daily-report' } })); h.pump()
     h.settle()
     expect(h.repo.tickets.get(ticket.id)!.undelivered).toEqual([])
     h.engine.report(ticket.id, { state: 'ready', summary: 'done' }); h.pump()

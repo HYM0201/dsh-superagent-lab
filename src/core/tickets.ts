@@ -536,10 +536,11 @@ export class Tickets extends EnginePart {
     const waiting = this.triggersOf(ticket, ticket.undelivered)
     // A message handed to the worker while the Ticket ran is not the host's to judge: whether it became part of the work is
     // the worker's own account. One that was never handed over is returned to Eval below, so what counts here is the set the
-    // worker saw, and the ending says how large it was instead of claiming anything about the result.
+    // worker saw, and the ending says how large it was instead of claiming anything about the result. A request the schedule
+    // raised counts as a person's for authorization, but nobody was waiting to read this ending, so it is not counted here.
     const during = by === 'executor' && (outcome === 'completed' || outcome === 'merged')
       ? this.triggersOf(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger' && input.readAt !== undefined
-        ? [input.id] : [])).filter(trigger => trigger.human).length : 0
+        ? [input.id] : [])).filter(trigger => trigger.human && !trigger.meta?.scheduled).length : 0
     const left = this.untaken(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger'
       && (!readBefore(input, until) || ticket.undelivered.includes(input.id)) ? [input.id] : []))
     // An end dated earlier, such as a PR's merge, does not move the ticket's last change back.
