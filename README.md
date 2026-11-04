@@ -30,6 +30,8 @@ Read the numbered documents in order; each builds only on the ones before it.
 - [007 Architecture](docs/007-architecture.md)
 - [008 Cookbook](docs/008-cookbook.md): adding a Source
 
+[USER_GUIDE.md](USER_GUIDE.md) is a single end-to-end guide in Chinese: what the two layers do, what is actually implemented, why the two eval layers are separate, how it differs from a subagent, how to operate it, and three prompt templates.
+
 ## Development
 
 `pnpm check` runs the typecheck, the tests and the build.
