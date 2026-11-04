@@ -570,3 +570,23 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 - hold-off（`HOLD_OFF`/`TAKEN_ON`）对 `dsh` 通道不再发——别的通道没有自己的 agent，仍然要发。
 
 判断方式：一次请求只应出现一条 `已转交`；worker 的结果要能原句读出来。反向验证：把 `worthWriting` 或 hold-off 的 `source === 'dsh'` 判断改坏，对应测试立刻红。
+
+## 48. 判定卡被 steer 进一个空闲会话，等于没投递
+
+新用户视角的第一条实测：发一句「在 H:\study 建 probe-f.txt」，六分钟后什么都没发生，库里只多一条 `unavailable / timeout`。
+
+三条事实拼起来才是原因：
+
+| 环节 | 实际行为 |
+|---|---|
+| `MasterAssessor` 投递候选卡 | `host.deliver('candidate:<evalId>', …)`，`runtime.ts:156` 里写的是 `sessions.prompt(masterId, id, text, 'steer')` |
+| `AgentDelivery.send` | `steer` → `agent.steer(message)`；它只把一个步骤插进**正在跑**的回合，会话空闲时无处可插 |
+| 判定计时 | `candidateDelivered` 在 `deliver` 返回之后立刻调用，120 秒的期限就开始走；卡没被读过也照走 |
+
+于是：主会话空闲 → 卡片丢掉 → 一次 120 秒到期后重投（`REQUEUES = 2`）→ 三次都落空 → `unavailable`。一条消息被冻约六分钟，然后静默消失。
+
+改法：候选卡是「让会话开一次判定」，不是「打断正在说的话」，所以用 `queue`（`agent.followup`）——空闲时它自己起一轮，忙时排在当前回合之后。`src/app/assessment.ts` 的 `deliver` 多一个 mode 参数，`runtime.ts` 透传给 `sessions.prompt`，卡片那一处传 `'queue'`；worker 报告与其它中继仍然 steer。
+
+判断方式：`tests/runtime.spec.ts` 的「queues a candidate card, because an idle Session has no step to steer one into」直接断言投递模式是 `queue`——把它改回 `steer` 就红。
+
+顺带记住：**重启宿主不能修这个**。重启只清掉积压，判定照样把卡 steer 到一个刚启动、还没跑的会话里，所以 22:36 那次重启后第一条探针仍然三连超时。机器状态不是原因，投递模式才是。
