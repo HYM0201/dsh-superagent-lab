@@ -51,6 +51,8 @@ export interface TriggerDisposition {
   fanout: string[]
   /** The Tickets this message's approval started, so the record says why a held one began. */
   approved?: string[]
+  /** The running Tickets a person's separate request was kept away from, so they were never told about it. */
+  separated?: string[]
   /** The tickets of `fanout` it reached only on a Thread their Executor follows for context, which makes it none of theirs. */
   context?: string[]
   /** A person, or the main Session for a message no ticket decides, sent it to Eval again; a hand-back does not set it. */

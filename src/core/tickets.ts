@@ -475,6 +475,22 @@ export class Tickets extends EnginePart {
     const paths = files.map(path => directory && !isAbsolute(path) ? join(directory, path) : path)
     return paths.filter(path => !exists(path))
   }
+  /**
+   * Tells the conversation how many of a person's messages the worker was given while the Ticket was running.
+   *
+   * The report is the worker's account, so the host cannot say whether those messages became part of the work. This says
+   * only what it knows — that they arrived — and leaves the judgement to the person who wrote them, who can tell from the
+   * result whether anything is missing.
+   */
+  private warnDuring(ticket: Ticket, count: number): void {
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
+    if (!trigger?.channel) return
+    const one = count === 1
+    this.options.outbox.send({ id: key('notice', ticket.id, 'during'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+      text: `[dsh-superagent] ${count} message${one ? '' : 's'} arrived while this Ticket was running. What it reported is above;`
+        + ` if something you asked for in ${one ? 'that message' : 'those messages'} is missing, say 继续 to have it taken on.` })
+  }
   /** Tells the conversation the work came from that the report claims files the host cannot see. */
   private warnSkipped(ticket: Ticket, skipped: readonly string[]): void {
     const origin = this.repo.triggers.get(ticket.origin.triggerId)
@@ -518,6 +534,12 @@ export class Tickets extends EnginePart {
     const why = claimed ? { reason: claimed } : reason && reason !== outcome ? { reason } : {}
     const until = readUntil(ticket)
     const waiting = this.triggersOf(ticket, ticket.undelivered)
+    // A message handed to the worker while the Ticket ran is not the host's to judge: whether it became part of the work is
+    // the worker's own account. One that was never handed over is returned to Eval below, so what counts here is the set the
+    // worker saw, and the ending says how large it was instead of claiming anything about the result.
+    const during = by === 'executor' && (outcome === 'completed' || outcome === 'merged')
+      ? this.triggersOf(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger' && input.readAt !== undefined
+        ? [input.id] : [])).filter(trigger => trigger.human).length : 0
     const left = this.untaken(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger'
       && (!readBefore(input, until) || ticket.undelivered.includes(input.id)) ? [input.id] : []))
     // An end dated earlier, such as a PR's merge, does not move the ticket's last change back.
@@ -531,6 +553,7 @@ export class Tickets extends EnginePart {
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
     if (missing.length) this.warnUnproduced(ticket, missing)
     if (skipped.length) this.warnSkipped(ticket, skipped)
+    if (during) this.warnDuring(ticket, during)
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
   }
   /**

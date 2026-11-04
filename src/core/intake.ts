@@ -51,6 +51,7 @@ export class Intake extends EnginePart {
       this.repo.threads.save(thread)
     }
     const replaced = this.corrected(trigger, reached, at)
+    const separated = this.separated(trigger, reached)
     for (const [ticketId, { ticket, context: followed }] of reached) {
       this.tickets.addInput(ticket, { id: key('input', ticketId, 'trigger', trigger.id), kind: 'trigger', triggerId: trigger.id, at,
         ...trigger.human ? { human: true } : {}, ...followed ? { context: true } : {} })
@@ -59,12 +60,12 @@ export class Intake extends EnginePart {
       ? [...reached.keys()].filter(ticketId => this.tickets.approve(ticketId, at)) : []
     const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
     const disposition = { fanout, ...context.length ? { context } : {}, ...replaced.length ? { replaced } : {},
-      ...approved.length ? { approved } : {}, at }
+      ...separated.length ? { separated } : {}, ...approved.length ? { approved } : {}, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
     if (trigger.human) this.holdOff(trigger, fanout.length)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the
     // Thread for context, and every bot's, goes to Eval.
-    if (replaced.length || !this.owners(trigger).length) this.queueForEval(trigger)
+    if (replaced.length || separated.length || !this.owners(trigger).length) this.queueForEval(trigger)
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'
@@ -112,6 +113,19 @@ export class Intake extends EnginePart {
     }
     return stopped
   }
+  /**
+   * Take a person's separate request off its Thread's running Tickets, so it waits for a decision of its own.
+   *
+   * The Tickets are left running: this message is not about them, and the work they were given still stands. It leaves
+   * `reached`, so no Input lands on them, and the disposition names them under `separated` — the record of the message a
+   * running Ticket was deliberately not told about.
+   */
+  private separated(trigger: Trigger, reached: Map<string, { ticket: Ticket; context: boolean }>): string[] {
+    if (!trigger.human || !SEPARATES.test(trigger.text ?? '')) return []
+    const names = [...reached.keys()]
+    for (const ticketId of names) reached.delete(ticketId)
+    return names
+  }
   private holdOff(trigger: Trigger, taken: number): void {
     if (!trigger.human) return
     const channel = trigger.channel
@@ -147,6 +161,18 @@ export const TAKEN_ON = '[dsh-superagent] A Ticket is already working on this me
  * two apart without asking a model: "改为写 B" replaces, "顺便也写 B" adds.
  */
 const REPLACES = /^(不要|别做|改成|改为|重做|换一个|撤销|instead\b|scrap\b|redo\b)/i
+
+/**
+ * The opening a person writes when the message is a second piece of work, not a note on the first, matched at the start.
+ *
+ * Without it a Thread has only two outcomes for a second request: queue behind the running Ticket, or — with a correction's
+ * wording — end it. Neither is right when the person means "this too, separately", and the marker cannot be inferred from
+ * the request's contents: guessing from paths or words silently opens a Ticket nobody asked for. So the person says it, and
+ * the words are fixed: a label, a colon, then whatever follows it. The colon is what makes it a label rather than a
+ * connective — "另外，导出按钮的文案也要改" is one more instruction on the same job, and a test that sent it as a follow-up
+ * caught an earlier version reading it as a separate Ticket.
+ */
+const SEPARATES = /^(?:另外|另一个|新任务|另开一单|separately|separate task|new task)\s*[:：]/i
 
 /** Why a Ticket ended when a person's correction replaced it, recorded on that Ticket. */
 export const CORRECTED = "replaced by a person's correction"

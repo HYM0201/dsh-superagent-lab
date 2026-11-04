@@ -505,3 +505,29 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
    收益远小于风险。
 2. **notice 的文案就是断言的锚点**。第一版测试按 `left undone` 过滤 notice，而正文写的是
    `leaves these undone`，结果拿到空数组——测试红的原因不在逻辑，在文案。写断言前先 `grep` 一遍要匹配的原文。
+
+## 44 人要把第二件事单独开单，只能自己说标记词；「另外，」不算
+
+一个会话同时挂着一张在跑的工单，人又说了一句话，只有两条现成的路：排队给它，或者用「改成／别做」把这张单停掉重判。两条都不对的时候——人其实想另开一单——系统不能自己猜。
+
+**为什么不猜。** 按目录范围猜（「H:\study 之外就算另一件事」）判错没有任何提示，代价是改错文件；按措辞猜更糟，措辞是人写的，同一句「顺便把 X 也改一下」在不同人嘴里是「同一件事的补充」或「另一件事」。所以定成显式标记：消息以 `另外：` `另一个：` `新任务：` `另开一单：` `separately:` `separate task:` `new task:` 开头，才另开一单，其余一律追加给当前工单。
+
+**冒号不能省。** 第一版写成「标记词 + 边界」（同时接受空格、逗号、冒号），被一条既有测试抓住：`另外，导出按钮的文案也需要改。` 被判成「另开一单」，于是这条消息不再是那张工单的输入，`orchestrator_trigger_handback` 直接抛 `Trigger does not belong to this worker`。中文的「另外，」是连接词，等于「还有一点」，和「另开一单」是反义。**中文标点在这里是语义，不是分隔符。**
+
+三条口径：
+
+1. **标记只决定「给不给这张单」，不决定工单死活。** `separated()` 只把工单从 `reached` 里摘掉（不给它输入），不 `end()`；停单仍然是「改成／别做」那条路，而且必须由策略判为 explicit 的人说。
+2. **必须在 addInput 之前算。** 输入一旦落进工单，再摘就没意义了。
+3. **disposition 要留痕。** `{"fanout":[],"separated":["<ticket>"]}` 让事后能看出「这句话为什么没进那张单」，而不是看起来像被吞了。
+
+## 45 工单跑着的时候收到几条人的消息，收尾要说出来
+
+一张工单在跑，人又发了几条，这些消息会作为 input 投给它（`readAt` 从 `undefined` → `null` 表示已投递未读 → 字符串表示已读）。但 worker 会不会因此多做一件事，host 不知道；报告里如果没提，人看到的就是一句「已完成」。
+
+现在的做法是 `end()` 数一遍「已投递给人的消息」（`input.kind === 'trigger' && input.readAt !== undefined`，再 `.filter(trigger => trigger.human)`），发一条 notice：`N message(s) arrived while this Ticket was running. What it reported is above; if something you asked for in that message is missing, say 继续 to have it taken on.`
+
+三条口径：
+
+1. **`readAt !== undefined` 才是「交给了 worker」。** `undefined` 是「从没投递过」，那种会被 `untaken()` 退回 Eval，计进来就重复了。
+2. **不写进 `ended.reason`。** 收到几条是事实；「worker 做漏了」是判断，而判断已经由 `report.json` 的 `skipped`／`unproduced` 负责。把猜测塞进 reason 会让「结束原因」同时承担两种可信度。
+3. **测试要先 `settle()`。** 不投递就还是 `undefined`，计数为 0，测试会以「没触发」的方式假绿。

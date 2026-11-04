@@ -301,6 +301,45 @@ describe('subscription fan-out', () => {
     expect(h2.repo.tickets.get(other.ticketId!)!.ended).toBeUndefined()
     expect(h2.repo.tickets.get(other.ticketId!)!.inputs).toHaveLength(1)
   })
+  it('keeps a running ticket away from a message a person marks as separate work', () => {
+    const h = harness()
+    const decision = accepted(h)
+    const ticket = h.repo.tickets.get(decision.ticketId!)!
+    h.engine.receive({ ...resumes('2', { actor: member }), text: '另外：再建一个文件' }); h.pump()
+    // The running Ticket goes on with the work it was given, and is never told about the second request.
+    expect(h.repo.tickets.get(ticket.id)!.ended).toBeUndefined()
+    expect(h.repo.tickets.get(ticket.id)!.inputs).toEqual([])
+    expect(h.repo.triggers.disposition('2')).toMatchObject({ fanout: [], separated: [ticket.id] })
+    // It waits for a decision of its own, which is how a separate request becomes its own Ticket.
+    expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['2'])
+    // The same words without the marker add to the work: separation is something a person says, never a guess.
+    const h2 = harness()
+    const other = accepted(h2)
+    h2.engine.receive({ ...resumes('2', { actor: member }), text: '再建一个文件' }); h2.pump()
+    expect(h2.repo.tickets.get(other.ticketId!)!.inputs).toHaveLength(1)
+    expect(h2.repo.triggers.disposition('2')?.separated).toBeUndefined()
+  })
+  it('says how many of a person\'s messages arrived while the ticket was running', () => {
+    const h = harness()
+    const decision = accepted(h)
+    const ticket = h.repo.tickets.get(decision.ticketId!)!
+    h.engine.receive({ ...resumes('2', { actor: member }), text: '再建一个文件' }); h.pump()
+    h.settle()
+    expect(h.repo.tickets.get(ticket.id)!.undelivered).toEqual([])
+    h.engine.report(ticket.id, { state: 'ready', summary: 'done' }); h.pump()
+    // The ending still says the work is done: whether the second message was part of it is the worker's account, not a fact
+    // the host can read off the disk, so the notice counts the message instead of judging it.
+    expect(h.repo.tickets.get(ticket.id)!.ended).toMatchObject({ outcome: 'completed' })
+    expect(h.repo.tickets.get(ticket.id)!.ended?.reason).toBeUndefined()
+    const notice = h.outbox.filter(message => message.text.includes('arrived while this Ticket was running'))
+    expect(notice).toHaveLength(1)
+    expect(notice[0]!.text).toContain('1 message arrived')
+    // A ticket nobody wrote to during its run says nothing extra.
+    const h2 = harness()
+    const quiet = accepted(h2)
+    h2.engine.report(quiet.ticketId!, { state: 'ready', summary: 'done' }); h2.pump()
+    expect(h2.outbox.filter(message => message.text.includes('arrived while this Ticket was running'))).toEqual([])
+  })
   it('keeps inputs undelivered until an assignment is running, and asks to launch one whose launch failed again', () => {
     const h = harness()
     h.engine.receive(trigger('1')); h.pump()
