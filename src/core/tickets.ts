@@ -476,6 +476,13 @@ export class Tickets extends EnginePart {
     return paths.filter(path => !exists(path))
   }
   /** Tells the conversation the work came from that the report claims files the host cannot see. */
+  private warnSkipped(ticket: Ticket, skipped: readonly string[]): void {
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
+    if (!trigger?.channel) return
+    this.options.outbox.send({ id: key('notice', ticket.id, 'skipped'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+      text: `[dsh-superagent] This Ticket ended saying the work was done, but its report.json leaves these undone: ${skipped.join('; ')}. Say 继续 to have them tried.` })
+  }
   private warnUnproduced(ticket: Ticket, missing: readonly string[]): void {
     // The request the accept decided is the ticket's origin and reaches it as no Input, so it is the channel to answer in.
     const origin = this.repo.triggers.get(ticket.origin.triggerId)
@@ -498,11 +505,16 @@ export class Tickets extends EnginePart {
     // A worker's report is its own account of the work; the files it says it changed, and the files a request asked for,
     // are the part of it the host can see.
     const product = by === 'executor' && (outcome === 'completed' || outcome === 'merged') ? this.unproduced(ticket) : { missing: [], reported: false }
+    // A report that names what it did not do says so itself; the ending repeats it instead of reporting the work done.
+    const skipped = by === 'executor' && (outcome === 'completed' || outcome === 'merged')
+      ? this.options.artifacts?.(ticket)?.skipped ?? [] : []
     const missing = product.missing
-    const claimed = missing.length
-      ? `${outcome}, but ${missing.join(', ')} ${missing.length === 1 ? 'was' : 'were'} not written`
-        + (product.reported ? ', which its report.json names' : '')
-      : undefined
+    const unfinished = [
+      missing.length ? `${missing.join(', ')} ${missing.length === 1 ? 'was' : 'were'} not written`
+        + (product.reported ? ', which its report.json names' : '') : '',
+      skipped.length ? `${skipped.join('; ')} ${skipped.length === 1 ? 'was' : 'were'} left undone` : '',
+    ].filter(Boolean).join('; ')
+    const claimed = unfinished ? `${outcome}, but ${unfinished}` : undefined
     const why = claimed ? { reason: claimed } : reason && reason !== outcome ? { reason } : {}
     const until = readUntil(ticket)
     const waiting = this.triggersOf(ticket, ticket.undelivered)
@@ -518,6 +530,7 @@ export class Tickets extends EnginePart {
     this.retireSubscriptions(ticket)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
     if (missing.length) this.warnUnproduced(ticket, missing)
+    if (skipped.length) this.warnSkipped(ticket, skipped)
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
   }
   /**

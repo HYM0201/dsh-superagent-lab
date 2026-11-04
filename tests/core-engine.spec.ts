@@ -129,6 +129,17 @@ describe('unproduced files', () => {
     expect(ticket.ended?.reason).toBeUndefined()
   })
 })
+  it('repeats what the report says it left undone, so a completed Ticket does not read as finished', () => {
+    const h = harness({}, { exists: () => true, artifacts: () => ({ skipped: ['the weekly report'] }) })
+    h.engine.receive(trigger('1', { text: '在 H:\\study 建 ok.txt' })); h.pump()
+    const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: '建 ok.txt', scope: 'small', reason: 'requested', acknowledgement: 'ok' })
+    h.settle()
+    h.engine.report(decision.ticketId!, { state: 'ready', summary: 'done' })
+    const ticket = h.repo.tickets.get(decision.ticketId!)!
+    expect(ticket.ended).toMatchObject({ outcome: 'completed', reason: 'completed, but the weekly report was left undone' })
+    expect(h.outbox.filter(message => message.kind === 'notice' && message.text.includes('leaves these undone')).map(message => message.text))
+      .toEqual([expect.stringContaining('the weekly report')])
+  })
 describe('intake', () => {
   it('stores a trigger once and records source filtering', () => {
     const h = harness()

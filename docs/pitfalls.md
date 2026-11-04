@@ -488,3 +488,20 @@ ode_modules@deepseek-aidsh-shell-envlibindex.js` 只提供 `DSH_*` 命名空间�
 
 1. **`.cmd` 由 cmd.exe 按控制台代码页读取**。把 UTF-8 的 `C:\Users\胡一木\…` 写进批处理，会被读成 `C:\Users\鑳′竴鏈╘…`，git 打不开配置，而且**退出码是 0、输出是空列表**——最坏的失败形状。所以 shim 里不写绝对路径，改在运行时用 `!DSH_SHIM_SELF!\..\worker-gitconfig` 拼（`%~dp0` 会被 `%`→`%%` 的转义毁掉）。判断方式：批处理里出现一个非 ASCII 字面路径，就是这颗雷。
 2. **按名字找程序会找到别的部署的 shim**。`resolveProgram('git', { exclude: dir })` 只看 PATH，而 PATH 上可能已经有 `…\superagent\worker-bin`，于是转发链变成 shim → shim，每个 shell 都被喂上那个部署的配置。判断方式：解析外部程序时先把所有 `worker-bin` 目录从 PATH 里剔掉（`withoutWorkerBins`），再解析。
+
+## 43 report.json 里写了 skipped，收尾就该说「没做完」
+
+第 42 条让工单在结束时去核对产物，但那只管「文件在不在」。worker 有时会自己在
+`report.json` 的 `skipped` 里写「周报那项没做」——以前这条信息没有任何人读，工单照样记
+`completed`，人看到的就是一句「已完成」。
+
+现在 `end()` 会读 `skipped`，把结束原因拼成 `completed, but <事项> was left undone`，并往来源会话发一条
+notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续」可以重试。
+
+两条判断口径：
+
+1. **「完成」是 worker 的自述，host 只能说「它自己声明了什么」**。所以措辞是 `completed, but …`，
+   不是把 outcome 改掉——把 `completed` 换成 `partial` 会改掉所有下游消费者（含 GitHub 回写与面板状态），
+   收益远小于风险。
+2. **notice 的文案就是断言的锚点**。第一版测试按 `left undone` 过滤 notice，而正文写的是
+   `leaves these undone`，结果拿到空数组——测试红的原因不在逻辑，在文案。写断言前先 `grep` 一遍要匹配的原文。
