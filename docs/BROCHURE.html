@@ -467,9 +467,9 @@
       <td>看到 <code>but … was not written</code> 就是没落盘，说一句「继续」即可重跑</td>
     </tr>
     <tr>
-      <td><b>环境会漏出来</b></td>
-      <td>宿主启动时把 Worker 的环境写进自己的 <code>process.env</code>，所以你在 DSH 里跑的 <code>git</code> 是 agent 身份、<code>gh</code> 是 agent 账号、黑名单命令对你也生效。</td>
-      <td>提交代码时显式指定 <code>user.name</code>；要用自己账号就走 gh 的绝对路径</td>
+      <td><b>环境会漏出来</b><br><span class="small" style="color:#4a6b4f">git 部分本版已修</span></td>
+      <td>宿主只有一个 <code>process.env</code>，所有会话共用。以前 Worker 的 git 身份被写进这里，你在 DSH 里提交也要显式 <code>user.name</code>。现在隔离配置只由 <code>git</code> 的 shim 按会话注入；<code>PATH</code> 拿不到按会话的通道，所以 <code>gh</code> 与命令黑名单仍是全宿主的。</td>
+      <td><code>gh</code> 要用自己账号就走绝对路径 <code>E:\Tools\GitHubCLI\bin\gh.exe</code></td>
     </tr>
     <tr>
       <td><b>20 秒墙</b></td>
@@ -478,17 +478,17 @@
     </tr>
   </table>
 
-  <h3 style="margin-top:8mm">重要待办：无</h3>
-  <div class="sub" style="margin-bottom:3mm">下面这条线索在上一版还是「下一轮」，现在已经落到代码里、有测试、推送到了远端。</div>
+  <h3 style="margin-top:5mm">重要待办：无</h3>
+  <div class="sub" style="margin-bottom:3mm">这两条在上一版还是「下一轮」，现在已经落到代码里、有测试、推送到了远端。剩下的那一条，是判断过之后决定不做的。</div>
 
-  <ul class="tight small">
-    <li><b>已做 · 收尾核对产物</b>（<code>4c9220d</code>）：<code>EngineOptions</code> 增加可注入的 <code>exists</code>，宿主注入 <code>existsSync</code>；工单在 <code>executor/completed</code> 时解析原话里的绝对路径与文件名，逐个核对，缺失即写进 <code>ended.reason</code> 并发一条 <code>notice</code>。新增 2 条单测（有产物 / 无产物），全量 <code>1386 passed</code>，反向验证「删掉判定就红」。</li>
+  <ul class="tight small" style="font-size:8.6pt;line-height:1.55">
+    <li><b>已做 · 隔离只给 Worker 的会话</b>（<code>e2ed51a</code>）：<code>git</code> 也有 shim 了，里面一句 <code>if /I "!DSH_SESSION_ID:~0,7!"=="worker-"</code> 决定要不要注入 <code>GIT_CONFIG_GLOBAL</code>，宿主环境只留共用部分。你提交代码不再需要指定身份；反向验证把前缀改掉就红。</li>
+    <li><b>已做 · 收尾核对产物</b>（<code>4c9220d</code>）：<code>EngineOptions</code> 增加可注入的 <code>exists</code>，宿主注入 <code>existsSync</code>；工单在 <code>executor/completed</code> 时解析原话里的绝对路径与文件名，逐个核对，缺失即写进 <code>ended.reason</code> 并发一条 <code>notice</code>。新增 2 条单测（有产物 / 无产物），全量 <code>1387 passed</code>，反向验证「删掉判定就红」。</li>
     <li><b>未做 · 运行中的工单仍会吞掉同会话的后续消息</b>：要改这条得先定义「判定决定追加还是新开」的语义，属于设计变更而不是修 bug。规避方式已经写死在使用说明里：一个会话同时只跑一单。</li>
-    <li><b>未做 · Worker 环境仍写在宿主的 <code>process.env</code> 里</b>：影响的是操作者自己的工具链（<code>git</code> 身份、<code>gh</code> 账号、命令黑名单），不影响功能正确性。规避方式：提交时显式 <code>user.name</code>，要用自己账号就走 gh 绝对路径。</li>
   </ul>
 
-  <div class="callout warn">
-    这三条都是有意识的选择，不是漏掉的活：一条做了，两条判断为「改了比不改风险高」并各配了明确规避。所有判断依据都记在 <code>docs/pitfalls.md</code> §38–§40，包括我自己否掉自己方案的那一次。
+  <div class="callout warn" style="margin-top:3mm">
+    没做的那条是有意识的选择：改它要动 intake 的归属判定，属于设计变更而不是修 bug，所以配了明确规避（一个会话同时只跑一单）。依据都记在 <code>docs/pitfalls.md</code> §38–§41，包括两次「我自己否掉自己方案」的过程。
   </div>
 
   <div class="footmark">DSH SUPERAGENT</div><div class="pagenum">09</div>
