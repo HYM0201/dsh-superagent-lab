@@ -49,17 +49,18 @@ export class Intake extends EnginePart {
       }
       this.repo.threads.save(thread)
     }
+    const replaced = this.corrected(trigger, reached, at)
     for (const [ticketId, { ticket, context: followed }] of reached) {
       this.tickets.addInput(ticket, { id: key('input', ticketId, 'trigger', trigger.id), kind: 'trigger', triggerId: trigger.id, at,
         ...trigger.human ? { human: true } : {}, ...followed ? { context: true } : {} })
     }
     const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
-    const disposition = { fanout, ...context.length ? { context } : {}, at }
+    const disposition = { fanout, ...context.length ? { context } : {}, ...replaced.length ? { replaced } : {}, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
     if (trigger.human) this.holdOff(trigger, fanout.length)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the
     // Thread for context, and every bot's, goes to Eval.
-    if (!this.owners(trigger).length) this.queueForEval(trigger)
+    if (replaced.length || !this.owners(trigger).length) this.queueForEval(trigger)
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'
@@ -76,6 +77,24 @@ export class Intake extends EnginePart {
    * resumes on, no longer gets its work done twice, once by the worker and once by an agent that never heard one existed.
    * @param taken - how many Tickets already have the message; zero means it waits on a decision.
    */
+  /**
+   * Stop the running Tickets a person's correction replaces, so the corrected request reaches Eval as new work.
+   *
+   * Only a live Ticket is replaced, and only from a person: a bot's message that opens with the same word is a report
+   * about the work, not an instruction to abandon it. The replaced Tickets leave `reached`, so no Input lands on them and
+   * the disposition names them under `replaced`.
+   */
+  private corrected(trigger: Trigger, reached: Map<string, { ticket: Ticket; context: boolean }>, at: string): string[] {
+    if (!trigger.human || !REPLACES.test(trigger.text ?? '')) return []
+    const stopped: string[] = []
+    for (const [ticketId, { ticket }] of reached) {
+      if (!liveTicket(ticket)) continue
+      this.tickets.end(ticketId, 'human', 'stopped', at, CORRECTED)
+      reached.delete(ticketId)
+      stopped.push(ticketId)
+    }
+    return stopped
+  }
   private holdOff(trigger: Trigger, taken: number): void {
     if (!trigger.human) return
     const channel = trigger.channel
@@ -102,4 +121,17 @@ export const TAKEN_ON = '[dsh-superagent] A Ticket is already working on this me
  * It is the whole difference between "continue" and a new request that happens to mention carrying on, so the match is
  * anchored and short: "keep researching this topic" is new work and must not land on the Ticket that ended before it.
  */
+/**
+ * The opening a person writes to replace the work rather than add to it, matched at the start only.
+ *
+ * A running Ticket takes every message on its Threads as an Input, so a correction queued behind the order it corrects:
+ * measured on this host, one message asked for a weekly note and the next asked for something else, both reached the same
+ * Assignment, and its one reply answered the second while the first was never done. A start this short is what tells the
+ * two apart without asking a model: "改为写 B" replaces, "顺便也写 B" adds.
+ */
+const REPLACES = /^(不要|别做|改成|改为|重做|换一个|撤销|instead\b|scrap\b|redo\b)/i
+
+/** Why a Ticket ended when a person's correction replaced it, recorded on that Ticket. */
+export const CORRECTED = "replaced by a person's correction"
+
 const RESUMES = /^(继续|接着|继续做|接着做|继续改|接着改|continue|carry on)(?:$|[\s,，.。:：])/i

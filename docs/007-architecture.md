@@ -319,6 +319,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
+| `src/app/usage.ts` | `usageView`: what the Tickets recorded about the work they caused, grouped by the provider and model that ran it and by kind, with wall time and outcomes; the store keeps no token counts and the view says so |
 | `src/app/artifacts.ts` | `readArtifacts`: the `report.json` a worker leaves in its Ticket's directory, read when the Ticket ends so a report names files, commands and tests the host can check |
 | `src/app/store.ts` | The Store, and `Receipt`, a message of the outbox |
 | `src/app/store-read.ts` | `storeReads`: the Store's read queries for the views, the tools and the Sources' polls, which never write |
@@ -423,7 +424,6 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Test | Covers |
 | --- | --- |
-| `src/app/usage.ts` | What the Tickets recorded about the work they caused, grouped by provider and kind; says plainly that token counts are not recorded |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/artifacts.spec.ts` | The eport.json a worker leaves: the lists it reads, the entries it drops, and an absent, unreadable or empty file treated as none |

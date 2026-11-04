@@ -265,6 +265,25 @@ describe('subscription fan-out', () => {
     h.engine.receive(trigger('3', { human: false })); h.pump()
     expect(h.repo.decisions.byThread('chat:t1').at(-1)).toMatchObject({ kind: 'ignore', triggerIds: ['3'] })
   })
+  it('stops the running ticket a correction replaces, so the corrected request is judged as new work', () => {
+    const h = harness()
+    const decision = accepted(h)
+    const ticket = h.repo.tickets.get(decision.ticketId!)!
+    h.engine.receive({ ...resumes('2', { actor: guest }), text: '改成写另一个文件' }); h.pump()
+    // The correction reaches no running work: the Ticket it corrects ends, with the reason a person can read.
+    expect(h.repo.tickets.get(ticket.id)!.ended).toMatchObject({ by: 'human', outcome: 'stopped' })
+    expect(h.repo.tickets.get(ticket.id)!.ended!.reason).toBe("replaced by a person's correction")
+    expect(h.repo.tickets.get(ticket.id)!.inputs).toEqual([])
+    expect(h.repo.triggers.disposition('2')).toMatchObject({ fanout: [], replaced: [ticket.id] })
+    // It waits for a decision of its own, instead of queueing behind the order it replaces.
+    expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['2'])
+    // A message that only adds to the work is still an Input of the running Ticket.
+    const h2 = harness()
+    const other = accepted(h2)
+    h2.engine.receive({ ...resumes('2', { actor: guest }), text: '模拟的请求' }); h2.pump()
+    expect(h2.repo.tickets.get(other.ticketId!)!.ended).toBeUndefined()
+    expect(h2.repo.tickets.get(other.ticketId!)!.inputs).toHaveLength(1)
+  })
   it('keeps inputs undelivered until an assignment is running, and asks to launch one whose launch failed again', () => {
     const h = harness()
     h.engine.receive(trigger('1')); h.pump()
