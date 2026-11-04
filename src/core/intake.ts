@@ -130,6 +130,10 @@ export class Intake extends EnginePart {
     if (!trigger.human) return
     const channel = trigger.channel
     if (!channel) return
+    // A bound Session hears from its own agent in the same second, so this line bought nothing there and cost a whole extra
+    // turn: measured on this host, one request produced three "已转交" answers, one for the message and one for each line
+    // injected into the running turn. Other channels have no agent of their own and still need to be told.
+    if (channel.source === 'dsh') return
     this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice',
       text: taken ? TAKEN_ON : HOLD_OFF })
   }

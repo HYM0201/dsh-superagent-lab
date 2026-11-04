@@ -194,19 +194,24 @@ describe('reading a Session', () => {
 describe('a reply lands in a stored Session that is not loaded', () => {
   const message = { id: 'out-1', kind: 'acknowledgement', text: '收到', channel: { source: SOURCE,
     thread: 'dsh:session-1', address: { sessionId: 'session-1', messageId: 'm1' } } } as never
+  const reply = { id: 'out-2', kind: 'reply', text: 'H:\\study\\ok8.txt 已创建', channel: { source: SOURCE,
+    thread: 'dsh:session-1', address: { sessionId: 'session-1', messageId: 'm1' } } } as never
 
-  it('writes through the live agent when the Session is loaded, saying a worker took the message', async () => {
-    // A bound Session keeps its own agent, which reads the same words the Ticket was made from. Nothing used to tell it a
-    // worker had the request, so it searched and reported work it had not done: measured on this host, a one-line request
-    // cost 80 seconds of that agent beside the worker's 20. The injected text is what tells it, so it must say so.
+  it('writes the result as it stands, so the person reads what the worker reported', async () => {
+    // A measured run put the "a worker handles it" note in front of a result as well, and the Session's own agent did what
+    // that note says: it answered "已转交" and the person never saw the file it had asked for. A reply carries no note.
     const sent: { id: string; text: string }[] = []
     const host = { delivery: { send: async (_agent: never, id: string, text: string) => { sent.push({ id, text }) } },
       agent: () => ({ id: 'session-1' }), stored: async () => true }
+    expect(await sendDsh(host as never, reply)).toBe('sent')
+    expect(sent).toEqual([{ id: 'out-2', text: 'H:\\study\\ok8.txt 已创建' }])
+  })
+  it('does not wake the Session to say a worker took the message', async () => {
+    // The Session's own agent answers the person in the same second, so this line bought nothing and cost a full turn:
+    // one request produced three `已转交` answers, one for the message and one for each line injected beside it.
+    const host = { delivery: { send: async () => { throw new Error('an acknowledgement must not be written') } },
+      agent: () => ({ id: 'session-1' }), stored: async () => true }
     expect(await sendDsh(host as never, message)).toBe('sent')
-    expect(sent).toEqual([{ id: 'out-1', text: expect.stringContaining('收到') as unknown as string }])
-    // The marker names the Ticket's takeover, in one line, before the acknowledgement the person reads.
-    expect(sent[0]!.text.startsWith('[dsh-superagent]')).toBe(true)
-    expect(sent[0]!.text).toContain('a worker handles it')
   })
   it('reports sent rather than gone for a stored Session with no loaded agent', async () => {
     const host = { delivery: { send: async () => { throw new Error('delivery must not run without an agent') } },

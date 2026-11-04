@@ -463,6 +463,16 @@ describe('resume and stop', () => {
       channel: trigger('9', { threads: [{ source: 'chat', id: 't9' }] }).channel, kind: 'notice', text: HOLD_OFF }])
     void ticketId
   })
+  it('says nothing to a bound Session, whose own agent answered the person in the same second', async () => {
+    // Measured on this host: one request produced three `已转交` lines, one for the message and one for each line injected
+    // beside it. A Session has an agent that reads the person's words immediately, so this line bought no time at all.
+    const h = harness()
+    h.engine.receive(trigger('9', { text: 'create ok9.txt', threads: [{ source: 'dsh', id: 'session-1' }],
+      channel: { source: 'dsh', thread: 'dsh:session-1', address: { sessionId: 'session-1' } } }))
+    expect(h.outbox).toEqual([])
+    h.pump()
+    expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['9'])
+  })
   it('leaves an ended ticket alone for a message about something else, and hands that message to Eval instead', async () => {
     const h = harness()
     const ticketId = await ended(h, 'executor')

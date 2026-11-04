@@ -544,3 +544,29 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 1. **凡是要穿过 `cmd` 的字符串，都不能含换行**——注释、prompt、多行正文都一样。检测方式是断言「没有任何一个参数含 `\n`」，而不是断言正文长得对。
 2. **替身测不出命令行限制**。用假 `commands` 断言参数内容只能证明「我拼的字符串对」，证明不了「它真的到了对端」。凡是跨进程边界的格式，至少要有一条真机验证。
 3. **幂等标记要放在对端能看见的位置**。写在会被截断的那一段之后，等于没写，而且失败是静默的。
+
+## 47. 一条注入就是一轮回答：三句「已转交」是这么来的
+
+2026-11-04 17:39 的一次真实请求，路由会话里出现了三条 `已转交`。会话日志（`session.v4.jsonl.zstd`，逐帧解压）给出了完整因果：
+
+| seq | 事件 | 内容 |
+|---|---|---|
+| 159 | user/message | 人的原话 |
+| 157 | user/message（dsh-superagent，append） | 旧的 acknowledgement，带 `This message became a Ticket` 前缀 |
+| 158 | user/message（dsh-superagent，append） | 旧的 reply，同样带那个前缀 |
+| 164/167 | agent/inbox/spliced next-step | 同一条 notice 被塞进正在跑的回合 |
+| 165/171/177 | assistant/message | 三句 `已转交`，一问一答 |
+
+三个独立事实：
+
+1. **注入就是一轮**。`AgentDelivery.send` 的 `{ inject }` 走 `agent.inject()`，会话回合正在跑时它被 splice 到下一步，模型就把这一行当成一条新消息回答一次。想让会话「别回」，只能不注入。
+2. **前缀盖在了结果上**。`dsh-channel` 有一段 `message.kind === 'acknowledgement' ? X : X` 的三元——两个分支相同，于是 reply 也带上了 `do not repeat the work or reply to it yourself`。人看到的是「已转交」，而不是 worker 报的文件。
+3. **这条提示从来没赶上**。ack 在第 43.5 秒到，而会话 agent 的首步在 20 秒就已经发生；它省不下那 80 秒，只多花一轮。
+
+改法（`dsh-channel.ts` 的 `worthWriting`、`intake.ts` 的 `holdOff`）：
+
+- 绑定会话只收**结果**和**需要它决定的东西**（批准、产物缺失、运行期收到几条），这三类本来就说清了要做什么，原样写入，不加前缀；
+- `acknowledgement` 不写（会话 agent 在同一秒已经答过人了）；
+- hold-off（`HOLD_OFF`/`TAKEN_ON`）对 `dsh` 通道不再发——别的通道没有自己的 agent，仍然要发。
+
+判断方式：一次请求只应出现一条 `已转交`；worker 的结果要能原句读出来。反向验证：把 `worthWriting` 或 hold-off 的 `source === 'dsh'` 判断改坏，对应测试立刻红。
