@@ -99,3 +99,18 @@ it('records nothing for a pause that changes nothing, refuses a sync while setup
   vi.mocked(Setup.prototype.configured).mockRestore()
   expect(() => settings.block('source:x')).toThrow(new UserError('unknownBlock', { block: 'source:x' }))
 })
+
+it('saves a scheduled request as a block of its own, and refuses a time the clock never shows', async () => {
+  h = await startRuntime()
+  const { settings, store } = h.runtime
+  const entry = { id: 'daily-report', enabled: true, daily: '09:00', prompt: '把周报写好' }
+  const saved = await settings.save('schedule', { entries: [entry] }, store.blockRevision('schedule'), 'panel')
+  expect(saved.revision).toBe(store.blockRevision('schedule'))
+  expect(store.settings().schedule.entries).toEqual([entry])
+  // The block reads back under the name a save takes, so a panel can show what is armed.
+  expect(settings.block('schedule').value).toEqual({ entries: [entry] })
+  // 24:00 is not a time a day has, and setHours would roll it into tomorrow.
+  await expect(settings.save('schedule', { entries: [{ ...entry, daily: '24:00' }] }, store.blockRevision('schedule'), 'panel'))
+    .rejects.toThrow()
+  expect(store.settings().schedule.entries).toEqual([entry])
+})
