@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { launchFailureBelongs, planSessionId, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
+import { launchFailureBelongs, planSessionId, sessionsOf, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
 import type { Assignment, Ticket } from '../src/core/model.ts'
 
 const TICKET = '626db8577c612614238b375b304da7f7'
@@ -45,5 +45,21 @@ describe('a launch failure of one item of a plan', () => {
     const ticket = ticketWith(['ended', 'running'])
     expect(launchFailureBelongs(ticket, 'a1')).toBe(false)
     expect(launchFailureBelongs(ticket, 'a9')).toBe(false)
+  })
+})
+
+describe('the sessions of a ticket', () => {
+  it('names one Session per item, so a stop reaches every item a plan runs', () => {
+    const ticket = ticketWith(['running', 'running'])
+    ticket.assignments[0]!.subtask = { planId: 'p1', subtaskId: 't1' }
+    ticket.assignments[1]!.subtask = { planId: 'p1', subtaskId: 't2' }
+    expect(sessionsOf(ticket)).toEqual([planSessionId(TICKET, 't1'), planSessionId(TICKET, 't2')])
+  })
+
+  it('falls back to the whole ticket as one Session for a single worker, and never repeats one', () => {
+    const single = ticketWith(['running'])
+    expect(sessionsOf(single)).toEqual([workerSessionId(TICKET)])
+    const twice = ticketWith(['running', 'ended'])
+    expect(sessionsOf(twice)).toEqual([workerSessionId(TICKET)])
   })
 })

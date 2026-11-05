@@ -23,6 +23,10 @@ import { resultRelay } from '../app/notices.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
+/** Every Session a ticket's items run in, oldest item first: one per Assignment, and a plan's items have one each. */
+export const sessionsOf = (ticket: Ticket): string[] =>
+  [...new Set(ticket.assignments.map(item => sessionOf(ticket.id, item)))]
+
 /** Whether a launch failure belongs to this assignment: any item of a plan may fail, not only the last one created. */
 export const launchFailureBelongs = (ticket: Ticket, assignmentId: string): boolean =>
   !!ticket.assignments.find(item => item.id === assignmentId && item.state !== 'ended')
@@ -467,7 +471,7 @@ export class DshExecutor implements Executor {
         const inputId = ticket?.undelivered[0]
         if (!ticket || !assignment || inputId === undefined) return
         // Waking an idle worker reserves a slot (including the extra slot reserved for human follow-ups).
-        const sessionId = workerSessionId(ticketId)
+        const sessionId = sessionOf(ticket.id, assignment)
         if (!woken && !this.running(ticket)) {
           // A person's message wakes its worker ahead of new launches, in the slot kept for it.
           const person = ticket.undelivered.some(id => fromPerson(ticket.inputs.find(item => item.id === id)))
@@ -509,7 +513,7 @@ export class DshExecutor implements Executor {
     const message = inputMessage(input, trigger)
     if (message === undefined) return
     const text = message.length > ASSIGNMENT_CHARS ? JSON.stringify(capped(message, ASSIGNMENT_CHARS, inputResource(ticket.id, input.id))) : message
-    await this.host.sessions.prompt(workerSessionId(ticket.id), input.id, text, 'steer', live)
+    await this.host.sessions.prompt(sessionOf(ticket.id, assignment), input.id, text, 'steer', live)
   }
   /** Formats a trigger on `ticket` for the worker, including a preview of the replied-to message when the worker has not yet seen it. */
   private async triggerCard(ticket: Ticket, triggerId: string, note?: string): Promise<object | undefined> {
@@ -540,7 +544,11 @@ export class DshExecutor implements Executor {
   }
   /** Stop what a ticket's worker runs in the background (see `stopBackground`). */
   private stopWork(ticketId: string, reason: string, keepInbox = false): void {
-    this.track(ticketId, stopBackground(this.host.context, workerSessionId(ticketId), reason, keepInbox))
+    // A plan runs in one Session per item, so stopping the ticket stops all of them: the ticket's own Session is only
+    // the one a single-worker Assignment uses.
+    const ticket = this.host.store.tickets.get(ticketId)
+    const sessions = ticket ? sessionsOf(ticket) : [workerSessionId(ticketId)]
+    this.track(ticketId, Promise.all(sessions.map(id => stopBackground(this.host.context, id, reason, keepInbox))).then(() => {}))
   }
   /** A stop of a ticket's background work, which a launch or a delivery of the ticket waits for while it runs. */
   private track(ticketId: string, stop: Promise<void>): void {
@@ -559,7 +567,8 @@ export class DshExecutor implements Executor {
    * of the jobs left to a person, which were killed, and cancel a worker turn that started meanwhile, keeping its inbox.
    */
   async shutdown(): Promise<void> {
-    const agents = this.host.store.tickets.list().map(ticket => this.host.context.agents.get(workerSessionId(ticket.id) as SessionId))
+    const agents = this.host.store.tickets.list()
+      .flatMap(ticket => sessionsOf(ticket).map(sessionId => this.host.context.agents.get(sessionId as SessionId)))
       .filter((agent): agent is Agent => agent !== undefined)
     const stop = async () => {
       await Promise.allSettled(agents.map(agent => stopBackground(this.host.context, agent.id, 'dsh-superagent stopped', true)))
@@ -574,8 +583,11 @@ export class DshExecutor implements Executor {
   activeCount(): number { return this.host.store.tickets.open().filter(ticket => this.running(ticket)).length }
   /** Whether a ticket's worker holds a worker slot: its turn runs, or its shell jobs or subagents do after its turn ended. */
   private running(ticket: Ticket): boolean {
-    if (!runningAssignment(ticket)) return false
-    return this.host.context.agents.get(workerSessionId(ticket.id) as SessionId)?.status === 'running' || this.settling.has(ticket.id)
+    const live = ticket.assignments.filter(item => item.state === 'running')
+    if (!live.length) return false
+    // A plan's items run in Sessions of their own, so any of them still working keeps the ticket in its slot.
+    if (live.some(item => this.host.context.agents.get(sessionOf(ticket.id, item) as SessionId)?.status === 'running')) return true
+    return this.settling.has(ticket.id)
   }
   /** Marks a ticket failed after its launch fails; the ticket waits until new human input or an explicit retry arrives. */
   private launchFailed(ticketId: string, assignmentId: string, error: unknown): void {
@@ -757,15 +769,19 @@ export class DshExecutor implements Executor {
   resume(): void {
     // Launch pending tickets oldest first (in acceptance order).
     for (const ticket of this.host.store.tickets.open().sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-      const running = runningAssignment(ticket), latest = latestAssignment(ticket)
-      if (running) {
+      const running = ticket.assignments.filter(item => item.state === 'running')
+      if (running.length) {
         // A restart within this process left DSH's Sessions, jobs and subagents running: they stop first. The inbox keeps an
-        // Input that was handed over but not yet taken.
-        this.host.context.agents.get(workerSessionId(ticket.id) as SessionId)?.cancel({ kind: 'user' }, { keepInbox: true })
+        // Input that was handed over but not yet taken. A plan may have several items running at once.
+        for (const assignment of running) {
+          this.host.context.agents.get(sessionOf(ticket.id, assignment) as SessionId)?.cancel({ kind: 'user' }, { keepInbox: true })
+          this.host.engine.assignmentInterrupted(ticket.id, assignment.id)
+        }
         this.stopWork(ticket.id, 'dsh-superagent restarted', true)
-        this.host.engine.assignmentInterrupted(ticket.id, running.id)
       }
-      else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.start(ticket, latest)
+      else if (!waitsForPerson(ticket)) {
+        for (const assignment of ticket.assignments.filter(item => item.state === 'pending')) this.start(ticket, assignment)
+      }
     }
   }
   /** Runs background worker event handling and updates the `worker` health entry on failure or recovery. */
