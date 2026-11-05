@@ -26,6 +26,12 @@ const run = (items: Array<{ id: string; depends?: string[] }>, id = 'plan-1'): P
   updatedAt: at,
 })
 
+/** Reports the way the executor does: the Session names the item, so the report is routed by that name. */
+const report = (engine: Engine, ticketId: string, assignment: Assignment, state: string, summary: string) => {
+  // The mock executor never calls back, so the test does what it would: the item is pending until its Session starts.
+  try { engine.assignmentStarted(ticketId, assignment.id) } catch { /* already running */ }
+  return engine.report(ticketId, { state: state as never, summary }, { subtaskId: assignment.subtask!.subtaskId })
+}
 function harness({ plan, split = true, clock = () => at }: { plan?: PlanSwitch; split?: boolean; clock?: () => string } = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
@@ -92,7 +98,7 @@ describe('a ticket that is split into a plan', () => {
     const ticketId = h.accept('1', '先写大纲再写正文')
     h.engine.planReady(ticketId, run([{ id: 'a' }, { id: 'b', depends: ['a'] }]))
     expect(h.subtaskStarts.map(([, assignment]) => assignment.subtask!.subtaskId)).toEqual(['t1'])
-    h.engine.subtaskReported(ticketId, h.subtaskStarts[0]![1], 'ready', '大纲写好了')
+    report(h.engine, ticketId, h.subtaskStarts[0]![1], 'ready', '大纲写好了')
     expect(h.subtaskStarts.map(([, assignment]) => assignment.subtask!.subtaskId)).toEqual(['t1', 't2'])
   })
 
@@ -100,7 +106,7 @@ describe('a ticket that is split into a plan', () => {
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
     const ticketId = h.accept('1', '先写大纲再写正文')
     h.engine.planReady(ticketId, run([{ id: 'a' }, { id: 'b', depends: ['a'] }]))
-    h.engine.subtaskReported(ticketId, h.subtaskStarts[0]![1], 'failed', '大纲写不出来')
+    report(h.engine, ticketId, h.subtaskStarts[0]![1], 'failed', '大纲写不出来')
     const ticket = h.repo.tickets.get(ticketId)!
     expect(ticket.plans![0]!.subtasks.map(task => task.state)).toEqual(['failed', 'skipped'])
     expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
@@ -130,7 +136,7 @@ describe('a ticket that is split into a plan', () => {
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
     const ticketId = h.accept('1', '写三份周报')
     h.engine.planReady(ticketId, run([{ id: 'a' }, { id: 'b' }]))
-    for (const [, assignment] of h.subtaskStarts) h.engine.subtaskReported(ticketId, assignment, 'ready', 'done')
+    for (const [, assignment] of h.subtaskStarts) report(h.engine, ticketId, assignment, 'ready', 'done')
     const ticket = h.repo.tickets.get(ticketId)!
     expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'completed' })
     expect(ticket.ended?.reason).toBeUndefined()
@@ -140,7 +146,7 @@ describe('a ticket that is split into a plan', () => {
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
     const ticketId = h.accept('1', '写三份周报')
     h.engine.planReady(ticketId, run([{ id: 'a' }]))
-    h.engine.subtaskReported(ticketId, h.subtaskStarts[0]![1], 'waiting', 'still working')
+    report(h.engine, ticketId, h.subtaskStarts[0]![1], 'waiting', 'still working')
     expect(h.repo.tickets.get(ticketId)!.plans![0]!.subtasks[0]!.state).toBe('running')
   })
 
