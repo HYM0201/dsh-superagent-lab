@@ -62,7 +62,9 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
       model: 'worker-model', reasoningEffort: 'high' },
     // Carried through every save even when the form does not edit it, so a configured route survives a run of other changes.
-    shareDirectory: false, route: { code: [], writer: [], research: [], ops: [] } })
+    shareDirectory: false, route: { code: [], writer: [], research: [], ops: [] },
+    // The form does not edit the plan layer yet, and a save must not turn it off by leaving it out of the body.
+    plan: { enabled: false, maxSubtasks: 6, maxDepth: 1, planningTimeoutSeconds: 240, subtaskTimeoutSeconds: 1200, totalTimeoutSeconds: 3600 } })
   expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/eval',
     'settings/executor'])
 })

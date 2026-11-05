@@ -12,6 +12,10 @@ export const LIMITS = {
   admissionContextMaxPages: { min: 1, max: 100 },
   admissionContextTimeoutMs: { min: 1, max: 90_000 },
   // A scheduled request is a sentence a person would have typed, so it shares the rule instruction's room.
+  // A plan is a handful of sub-tasks, not a project schedule: past six items the summary a person reads is longer than
+  // the work it describes, and each one costs a worker slot.
+  planSubtasks: { min: 1, max: 12 },
+  planTimeoutSeconds: { min: 60, max: 24 * 3600 },
   schedulePrompt: 2000,
   scheduleEntries: 20,
 } as const

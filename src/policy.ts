@@ -130,6 +130,19 @@ export const RouteSchema = z.object({
 }).strict().default(() => ({ code: [], writer: [], research: [], ops: [] }))
 export type Route = z.infer<typeof RouteSchema>
 /** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
+/** How a Ticket is split into sub-tasks, and how long each part may take. */
+export const PlanConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    /** More than this and the model's answer is rejected, never truncated: a cut plan loses the item nobody sees. */
+    maxSubtasks: z.number().int().min(LIMITS.planSubtasks.min).max(LIMITS.planSubtasks.max).default(6),
+    /** One level only: a sub-task is work, not a plan of its own, so this is fixed rather than configured. */
+    maxDepth: z.literal(1).default(1),
+    planningTimeoutSeconds: z.number().int().min(LIMITS.planTimeoutSeconds.min).max(LIMITS.planTimeoutSeconds.max).default(240),
+    subtaskTimeoutSeconds: z.number().int().min(LIMITS.planTimeoutSeconds.min).max(LIMITS.planTimeoutSeconds.max).default(1200),
+    totalTimeoutSeconds: z.number().int().min(LIMITS.planTimeoutSeconds.min).max(LIMITS.planTimeoutSeconds.max).default(3600),
+  })
+  .strict()
 export const ExecutorConfigSchema = z.object({
   model: RoleModelSchema.nullable().default(null),
   /** Per-kind candidates, tried in order before falling back to `model`. */
@@ -156,6 +169,15 @@ export const ExecutorConfigSchema = z.object({
    * and never again — right for `git worktree add`, wrong for a command meant to run per Ticket, such as `npm ci`.
    */
   shareDirectory: z.boolean().default(false),
+  /**
+   * Whether a Ticket is planned before it is worked: the model splits it into sub-tasks, they run in dependency order, and
+   * the parent reports one summary for all of them.
+   *
+   * Off by default, and the old path is untouched when it is off — that is what makes this an addition rather than a
+   * rewrite. On, a Ticket that cannot be planned still fails loudly instead of quietly falling back, because a silent
+   * fallback would make "it ignored my plan" indistinguishable from "planning is off".
+   */
+  plan: PlanConfigSchema.default(() => PlanConfigSchema.parse({})),
 }).strict()
 /** One time-of-day request a person scheduled; the Router turns it into a Trigger once a day. */
 /**

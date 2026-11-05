@@ -1,4 +1,5 @@
 /** Domain model of a proactive agent: the concepts and their invariants, independent of any source, policy, or executor. */
+import type { PlanRun } from './plan.ts'
 import type { Reason } from './reasons.ts'
 
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
@@ -333,6 +334,13 @@ export interface Ticket {
    * rather than as an error: an old ticket must still be able to resume and retry on the main model.
    */
   taskKind?: 'code' | 'writer' | 'research' | 'ops'
+  /**
+   * The planning rounds this Ticket has run, oldest first: what was proposed, what each part did, and what was reported.
+   *
+   * Absent on every Ticket accepted before planning existed, and absent on one accepted while it is off, which is why the
+   * executor path must not assume it: no plans means one worker and one assignment, as before.
+   */
+  plans?: PlanRun[]
   /** The latest failed delivery of an Input to its worker, until a delivery succeeds. */
   delivery?: { error: string; at: string }
 }

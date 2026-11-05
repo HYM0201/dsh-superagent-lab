@@ -291,6 +291,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Path | Responsibility |
 | --- | --- |
+| `src/core/plan.ts` | A plan's sub-tasks and the clock they run against: which of them may start now, what a failure does to the ones behind it, and when a round counts as done, partial or failed |
+| `src/core/plan-schema.ts` | The one shape a model may answer a planning call with, and the graph checks that turn it away before it can be scheduled: an empty plan, a duplicate id, an unknown dependency, a loop, or more items than the host runs |
+| `src/app/plan-model.ts` | The planning call itself: the prompt built from the Ticket and the host ceilings, the single retry that carries the first failure back to the model, and the stream reader |
+| `src/app/planning.ts` | `Planner`: one attempt at splitting a Ticket, and the `PlanRun` a successful answer becomes, validated before anything is stored |
 | `src/index.ts` | The main plugin entry: reads the machine settings, starts the Runtime, and gives it the restart that a save of a Source's account uses |
 | `src/deployment.ts` | The plugin `Config` and `Machine`; `resolveDeployment` and `resolveFeishuBot` read the repository and the accounts from the Source settings, each CLI run as Executor shells run it; `SETUP_FIELDS` lists the Source fields setup reads. The code names no person, account or organization |
 | `src/setup.ts` | Setup problems: `SetupError`, with a code, the place that fixes it and the English text the log, the main Session and the panel share |
@@ -427,6 +431,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Test | Covers |
 | --- | --- |
+| 	ests/plan.spec.ts | A plan keeps the model order behind host ids, refuses an empty plan, a duplicate id, an unknown dependency, a self-dependency, a loop and more items than allowed, offers ready items together, blocks what sits behind a failure, and settles as done, partial or failed under two deadlines |
+| 	ests/planning.spec.ts | A planning answer that can be run is kept as it is, one that cannot is asked again with the complaint attached, a second bad answer ends the round, and a failed call is not retried |
+| `tests/plan.spec.ts` | A plan keeps the model order behind host ids, refuses an empty plan, a duplicate id, an unknown dependency, a self-dependency, a loop and more items than allowed, offers ready items together, blocks what sits behind a failure, and settles as done, partial or failed under two deadlines |
+| `tests/planning.spec.ts` | A planning answer that can be run is kept as it is, one that cannot is asked again with the complaint attached, a second bad answer ends the round, and a failed call is not retried |
 | `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
 | `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again in that occurrence, again the next day, only on a weekly entry's own weekdays, once per interval bucket, never when disabled or unbound, and names the same Trigger for the same occurrence |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |

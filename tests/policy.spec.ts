@@ -257,7 +257,9 @@ describe('settings migration', () => {
         watch: { activitySeconds: 600, evidenceSeconds: 1_200, queueSeconds: 300 } },
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', shell: 'auto', blockedCommands: [], shareDirectory: false,
         // A migration of settings written before routes existed lands on an empty route, so every kind runs on the main model.
-        route: { code: [], writer: [], research: [], ops: [] } },
+        route: { code: [], writer: [], research: [], ops: [] },
+        // Nor was there a plan layer, and a migration must not turn one on: the defaults keep the single-work hand-off.
+        plan: { enabled: false, maxSubtasks: 6, maxDepth: 1, planningTimeoutSeconds: 240, subtaskTimeoutSeconds: 1200, totalTimeoutSeconds: 3600 } },
       // Settings written before scheduling existed migrate to no entries, so nothing fires that a person did not name.
       schedule: { entries: [] },
     })

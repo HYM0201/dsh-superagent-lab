@@ -1,5 +1,9 @@
 /** Reusable proactive-agent core: model, ports, engine and in-memory repositories. */
 export * from './model.ts'
+export type { PlanRun, PlanState, Subtask, SubtaskState } from './plan.ts'
+export { blockDependents, failSubtask, finishSubtask, planDeadline, planExpired, ready, settlePlan, settledPlan, subtaskSettled, startSubtask, subtaskDeadline, subtaskExpired } from './plan.ts'
+export { parsePlanDraft, planFrom, PlanDraftSchema } from './plan-schema.ts'
+export type { PlanDraft } from './plan-schema.ts'
 export * from './ports.ts'
 export { Engine, type EngineForExecutor, type EngineForMainSession, type EngineForPeople, type EngineForSettings, type EngineForSources,
   type EngineOptions, type Outcome, type ReceiveResult, type Reply, type ReplyRequest, type WorkerReport } from './engine.ts'
