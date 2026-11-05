@@ -670,3 +670,21 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 改法：判定预算写成 `JUDGE_MS = 240_000`（`src/app/assess-model.ts`），失败写 `judge.log`。它是给「模型很慢」留的余量，不是修一个已被证实的静默超时。
 
 判断方式：判定有没有发生，只认 `decision` 表里那条记录的时间戳，不要用「我看了五分钟没动静」代替它；比较两条请求的快慢之前，先把两条时间戳都取出来。
+## 52. 计划里的一项沉默，就是永久等待：没人会发现，除非时钟发现
+
+工单拆成计划之后，每一项都有自己的 Assignment 和自己的 worker 会话。沉默从任何一条路径都看不出来：工单是 open 的，
+没有 Eval 在等，也不会有新消息进来。`subtaskDeadline`、`subtaskExpired`、`planExpired` 三个判定函数从一开始就写好了，
+但**没有任何东西调用它们** —— 于是 worker 挂了、会话被删了、模型一直超时，那一项永远停在 `running`，整张工单永远不结束。
+
+这不是疏忽，是「谁负责看表」没定下来：判定函数写在模型里，看表的循环写在引擎里，两边都以为对方会调。
+
+修法：`Tickets.expirePlans(at)` 扫一遍 open 的工单，把过了自己期限的项判 `failed` 并 `blockDependents`，把过了整轮期限的
+等待项与运行项一起判失败；由 `Engine.evaluateDue()` 每两秒调一次（`Passes` 本来就在驱动它）。两条界线：
+
+- **`createdAt` 晚于当前时钟的计划不动** —— 那是两个时钟不一致，不是一轮结束了；测试夹具用的就是未来时间戳，
+  没有这条守卫，夹具里的计划会被立刻判定超时。
+- **只在 `state === 'running'` 的轮次上动手** —— 已经 `settlePlan` 的轮次不该再被改写。
+
+判断方式：把 `Engine.evaluateDue()` 里那行调用注掉，`tests/plan-run.spec.ts` 的「fails an item whose worker never
+reports」立刻红；改回来就绿。**测试里的时钟必须是可推进的**（`now: () => clock` 然后改 `clock`），夹具固定时间戳
+加真实时钟只能得到「永远不过期」的假绿。

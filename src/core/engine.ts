@@ -83,6 +83,9 @@ export class Engine {
     for (const thread of this.repo.threads.active()) {
       if (thread.pending.length && !thread.evaluating) this.repo.atomic(() => { this.evals.start(thread.key, policy) })
     }
+    // A plan whose item went silent is the one kind of stall nothing else notices: the Ticket is open, no Eval is waiting,
+    // and no message is coming.
+    this.repo.atomic(() => { this.tickets.expirePlans() })
   }
 
   // The main Session

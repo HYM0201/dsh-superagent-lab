@@ -26,7 +26,7 @@ const run = (items: Array<{ id: string; depends?: string[] }>, id = 'plan-1'): P
   updatedAt: at,
 })
 
-function harness({ plan, split = true }: { plan?: PlanSwitch; split?: boolean } = {}) {
+function harness({ plan, split = true, clock = () => at }: { plan?: PlanSwitch; split?: boolean; clock?: () => string } = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
   const requests: Candidate[] = []
@@ -52,7 +52,7 @@ function harness({ plan, split = true }: { plan?: PlanSwitch; split?: boolean } 
   const engine = new Engine({
     repo, scope, policy: () => policy, assessor, executor, outbox: queued,
     ...plan ? { plan } : {},
-    now: () => at,
+    now: clock,
   })
   const accept = (id: string, text: string): string => {
     engine.receive(trigger(id, text))
@@ -106,6 +106,24 @@ describe('a ticket that is split into a plan', () => {
     expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
     expect(ticket.ended?.reason).toContain('0/2 done')
     expect(h.subtaskStarts).toHaveLength(1)
+    // The closing reply belongs to whichever worker reported last, so the round states itself in one line.
+    expect(h.outbox.map(message => message.text).join('\n')).toContain('This Ticket ran as 2 items: t1 failed, t2 skipped')
+  })
+
+  it('fails an item whose worker never reports, once its own deadline passes', () => {
+    let clock = at
+    const h = harness({ plan: { wanted: () => true, request: () => {} }, clock: () => clock })
+    const ticketId = h.accept('1', '写两份')
+    const plan = run([{ id: 'a' }, { id: 'b' }])
+    plan.limits = { maxSubtasks: 6, subtaskTimeoutMs: 1, totalTimeoutMs: 10 ** 9 }
+    h.engine.planReady(ticketId, plan)
+    clock = '2026-11-05T00:00:05.000Z'
+    // Silence is not progress: the sweep is what turns a worker that never came back into a settled item.
+    h.engine.evaluateDue()
+    const ticket = h.repo.tickets.get(ticketId)!
+    expect(ticket.plans![0]!.subtasks.map(task => task.state)).toEqual(['failed', 'failed'])
+    expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
+    expect(ticket.ended?.reason).toContain('0/2 done')
   })
 
   it('ends the ticket as completed once every item is done', () => {

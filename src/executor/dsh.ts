@@ -26,8 +26,25 @@ import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubag
 const now = (): string => new Date().toISOString()
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
 export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
-/** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
-export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
+/**
+ * The Session that runs one item of a split Ticket.
+ *
+ * A Ticket that is split into a plan needs its items to run at the same time, and one Session cannot run two turns at
+ * once: each item therefore gets its own, named after the Ticket and the item so the name can be read back.
+ */
+export const planSessionId = (ticketId: string, subtaskId: string): string => `worker-task-${ticketId}-${subtaskId}`
+/** The Session an Assignment runs in: its own when it is one item of a plan, else the Ticket's. */
+export const sessionOf = (ticketId: string, assignment: Assignment): string =>
+  assignment.subtask ? planSessionId(ticketId, assignment.subtask.subtaskId) : workerSessionId(ticketId)
+/** Returns the ticket ID for a worker session ID (`worker-<ticketId>`, or `worker-task-<ticketId>-<item>` for one item of a split Ticket). */
+export const ticketOfSession = (sessionId: string): string | undefined => {
+  if (!sessionId.startsWith('worker-')) return undefined
+  const rest = sessionId.slice('worker-'.length)
+  if (!rest.startsWith('task-')) return rest
+  // The Ticket ID is the hex prefix before the item's name, so the item cannot be mistaken for part of it.
+  const parts = rest.slice('task-'.length).match(/^([0-9a-f]+)-(.*)$/)
+  return parts ? parts[1] : undefined
+}
 /** Maximum runtime for a workspace prepare command. */
 const PREPARE_TIMEOUT_MS = 10 * 60_000
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
@@ -393,6 +410,15 @@ export class DshExecutor implements Executor {
     await mkdir(directory, { recursive: true })
     await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime)
   }
+  /**
+   * Enqueues a `launch` effect for one item of a split Ticket.
+   *
+   * Every item needs its own Session, so every item needs its own launch: the effect is keyed by the Assignment rather
+   * than by the Ticket, which is what lets several of them sit in the queue at once.
+   */
+  startSubtask(ticket: Ticket, assignment: Assignment): void {
+    this.host.effects.enqueue('launch', assignment.id, { ticketId: ticket.id, assignmentId: assignment.id })
+  }
   /** Enqueues a `launch` effect for an accepted or resumed assignment; launches start in queue order as worker slots free up. */
   start(ticket: Ticket, assignment: Assignment): void {
     this.host.effects.enqueue('launch', assignment.id, { ticketId: ticket.id, assignmentId: assignment.id })
@@ -402,8 +428,10 @@ export class DshExecutor implements Executor {
   /** Launches a queued assignment unless its ticket ended or a newer assignment replaced it meanwhile. */
   private async launchQueued({ ticketId, assignmentId }: { ticketId: string; assignmentId: string }): Promise<void> {
     const ticket = this.host.store.tickets.get(ticketId)
-    const assignment = ticket && latestAssignment(ticket)
-    if (!ticket || !liveTicket(ticket) || assignment?.id !== assignmentId || assignment.state !== 'pending') return
+    // A split Ticket launches its items together, so the one being launched is found by id rather than assumed to be the
+    // last one: with the old rule only the final item of a plan would ever have started.
+    const assignment = ticket?.assignments.find(item => item.id === assignmentId)
+    if (!ticket || !liveTicket(ticket) || !assignment || assignment.state !== 'pending') return
     this.slots.reserve(ticketId, 'launch')
     try { await this.launch(ticket, assignment); this.transient.delete(`launch:${assignmentId}`) }
     catch (error) {
@@ -496,7 +524,7 @@ export class DshExecutor implements Executor {
     const report = assignment.report
     const busy = !!assignment.deliveredAt && !!report && assignment.deliveredAt >= report.at
     const ownTurn = (report?.state === 'ready' || report?.state === 'dropped') && !busy
-    const sessionId = workerSessionId(ticket.id)
+    const sessionId = sessionOf(ticket.id, assignment)
     this.host.store.afterCommit(() => {
       this.settling.get(ticket.id)?.abort()
       if (!ownTurn) this.host.context.agents.get(sessionId as SessionId)?.cancel({ kind: 'user' }, { keepInbox: false })
@@ -591,7 +619,10 @@ export class DshExecutor implements Executor {
       if (this.host.closing()) throw new Error('dsh-superagent is stopping')
       if (this.host.paused()) throw new Later('Processing is paused')
       const stored = this.host.store.tickets.get(ticket.id)
-      return !!stored && liveTicket(stored) && latestAssignment(stored)?.id === assignment.id
+      // Items of a plan run beside each other, so what says this launch is still wanted is that its own Assignment has not
+      // ended, not that it is still the newest one.
+      const mine = stored?.assignments.find(item => item.id === assignment.id)
+      return !!stored && liveTicket(stored) && !!mine && mine.state !== 'ended'
     }
     const source = sourceTrigger(this.host, ticket)
     const workspace = ticket.execution?.directory ?? ''
@@ -630,7 +661,7 @@ export class DshExecutor implements Executor {
     // The first message holds the assignment and the source Trigger; a later Assignment's says only what is new, unless the
     // Session lost the first, such as when someone deleted it.
     const first = `assignment:${ticket.id}`
-    const later = ticket.assignments.length > 1
+    const later = !assignment.subtask && ticket.assignments.length > 1
     const told = later && await this.host.sessions.holds(sessionId, first)
     if (!current()) return
     const retried = ticket.assignments.at(-2)?.endedReason === 'retried' ? { note: RETRIED } : {}

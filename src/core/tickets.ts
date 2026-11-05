@@ -6,7 +6,7 @@ import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignmen
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
   TicketRefusal, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
-import { blockDependents, failSubtask, finishSubtask, ready, settlePlan, settledPlan, startSubtask, type PlanRun, type Subtask } from './plan.ts'
+import { blockDependents, failSubtask, finishSubtask, planExpired, ready, settlePlan, settledPlan, startSubtask, subtaskExpired, type PlanRun, type Subtask } from './plan.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
 import { canRetry } from './stage.ts'
@@ -213,6 +213,58 @@ export class Tickets extends EnginePart {
     this.pumpPlan(ticket, at)
   }
 
+  /**
+   * Says in one line what each item of a split round did.
+   *
+   * The closing reply speaks for whichever worker reported last, which for a plan is one item out of several; this is
+   * the only place a person can see the whole round without opening every directory.
+   */
+  private summarizePlan(ticket: Ticket, plan: PlanRun): void {
+    const origin = this.repo.triggers.get(ticket.origin.triggerId)
+    const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
+    if (!trigger?.channel) return
+    const lines = plan.subtasks.map(task => `${task.id} ${task.state}`).join(', ')
+    this.options.outbox.send({
+      id: key('notice', ticket.id, plan.id, 'plan'),
+      channel: trigger.channel,
+      kind: 'notice',
+      ticketId: ticket.id,
+      text: `[dsh-superagent] This Ticket ran as ${plan.subtasks.length} items: ${lines}. Each item reports in its own directory.`
+    })
+  }
+  /**
+   * Fails the items whose worker went silent, and the round that ran past its own deadline.
+   *
+   * Without this a plan waits forever on an item nobody is working on: the item has an Assignment, the Assignment has a
+   * Session, and silence from that Session is indistinguishable from slow work until a clock says otherwise.
+   */
+  expirePlans(at = this.now()): string[] {
+    const expired: string[] = []
+    for (const ticket of this.repo.tickets.open()) {
+      const plan = this.runningPlan(ticket)
+      if (!plan) continue
+      // A plan stamped later than the clock means the two disagree, not that a round is over: leave it to the round itself.
+      if (Date.parse(plan.createdAt) > Date.parse(at)) continue
+      let changed = false
+      for (const task of [...plan.subtasks]) {
+        if (task.state !== 'running' || !subtaskExpired(plan, task, at)) continue
+        const why = 'its worker did not report in time'
+        failSubtask(plan, task.id, why, at)
+        blockDependents(plan, task.id, why)
+        changed = true
+      }
+      if (planExpired(plan, at) && !settledPlan(plan)) {
+        for (const task of plan.subtasks) if (task.state === 'waiting' || task.state === 'running') failSubtask(plan, task.id, 'the round ran past its deadline', at)
+        changed = true
+      }
+      if (!changed) continue
+      plan.updatedAt = at
+      this.repo.tickets.save(ticket)
+      this.pumpPlan(ticket, at)
+      expired.push(ticket.id)
+    }
+    return expired
+  }
   /** Ends the Ticket once every sub-task has settled, with the outcome the plan's summary already states. */
   private settleIfDone(ticket: Ticket, plan: PlanRun, at: string): void {
     if (!settledPlan(plan)) return
@@ -223,6 +275,7 @@ export class Tickets extends EnginePart {
     const blocked = plan.subtasks.filter(task => task.state === 'skipped').length
     const failed = plan.subtasks.filter(task => task.state === 'failed').length
     this.repo.tickets.save(ticket)
+    if (plan.subtasks.length > 1) this.summarizePlan(ticket, plan)
     if (state === 'done') {
       this.end(ticket.id, 'executor', 'completed', at)
       return

@@ -14,7 +14,7 @@ import { readArtifacts } from './artifacts.ts'
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockSync } from 'proper-lockfile'
-import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
+import { Engine, key, liveTicket, reasonText, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
@@ -42,6 +42,8 @@ import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { dshSessions } from '../sources/dsh.ts'
 import { Schedule } from './schedule.ts'
 import { commentOnIssue } from './github-write.ts'
+import { Planner } from './planning.ts'
+import { planModelFn } from './plan-model.ts'
 import { eventNotice, followupNotice } from './notices.ts'
 import { announcedNotices, evalNotice, type EvalNoticeHost } from './eval-notice.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
@@ -105,6 +107,41 @@ export class Runtime extends Service implements SourceHost {
   private readonly toolHost: MainToolsHost & ExecutorToolsHost
   /** Non-zero while a main-Session tool is executing an Engine command, suppressing self-triggered domain event notices. */
   private quiet = 0
+  /**
+   * Splits one Ticket into a plan of sub-tasks, then hands the plan to the engine.
+   *
+   * The model call happens here rather than in the engine because it is slow and has no business holding the store. A
+   * plan that cannot be built ends the Ticket as dropped, saying why: falling back to a single worker would look like the
+   * split happened when it did not.
+   */
+  private async planTicket(ticket: Ticket, ticketId: string): Promise<void> {
+    const current = this.store.settings()
+    const config = current.executor.plan
+    // The executor's own model does the planning: it is the one already trusted with the Ticket's work.
+    const picked = current.executor.model
+    const route = picked ? { provider: picked.provider, model: picked.model, ...picked.reasoningEffort ? { reasoningEffort: picked.reasoningEffort } : {} } : undefined
+    if (!route) { this.engine.planFailed(ticketId, 'no model is configured to plan with'); return }
+    const origin = this.store.triggers.get(ticket.origin.triggerId)
+    const request = [ticket.title, origin?.text ?? ''].filter(Boolean).join('\n')
+    try {
+      const planner = new Planner(planModelFn(this.ctx, route))
+      const attempt = await planner.plan(
+        { ticket, request, scope: ticket.mandate.scope, maxSubtasks: config.maxSubtasks },
+        AbortSignal.timeout(config.planningTimeoutSeconds * 1000)
+      )
+      const limits = {
+        maxSubtasks: config.maxSubtasks,
+        subtaskTimeoutMs: config.subtaskTimeoutSeconds * 1000,
+        totalTimeoutMs: config.totalTimeoutSeconds * 1000
+      }
+      const id = key('plan', ticketId, String(Date.now()))
+      this.engine.planReady(ticketId, planner.run(attempt, id, limits, new Date().toISOString()))
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      this.engine.planFailed(ticketId, `the plan could not be built: ${why}`)
+    }
+  }
+
   constructor(ctx: Context, readonly machine: Machine, restart: () => void) {
     super(ctx, 'orchestrator')
     const runtime = this
@@ -186,6 +223,15 @@ export class Runtime extends Service implements SourceHost {
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
         outbox, exists: path => existsSync(path),
         artifacts: ticket => readArtifacts(ticket.execution?.directory),
+        // A Ticket is split only when the operator asked for it and the executor can run items side by side: without
+        // `startSubtask` a plan would sit in the queue with nobody to run it, so the switch stays off instead.
+        plan: {
+          wanted: ticket => store.settings().executor.plan.enabled && typeof executor.startSubtask === 'function' && liveTicket(ticket),
+          request: (ticket, ticketId) => {
+            // Planning calls a model, so it must not run inside the transaction that created the Ticket.
+            setTimeout(() => void this.planTicket(ticket, ticketId), 0)
+          }
+        },
         prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           // Notify the main Session only about domain events it did not initiate itself.
           const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
