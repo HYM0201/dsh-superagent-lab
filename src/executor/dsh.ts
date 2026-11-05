@@ -23,6 +23,11 @@ import { resultRelay } from '../app/notices.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
+/** Whether a launch failure belongs to this assignment: any item of a plan may fail, not only the last one created. */
+export const launchFailureBelongs = (ticket: Ticket, assignmentId: string): boolean =>
+  !!ticket.assignments.find(item => item.id === assignmentId && item.state !== 'ended')
+
+
 const now = (): string => new Date().toISOString()
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
 export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
@@ -575,9 +580,7 @@ export class DshExecutor implements Executor {
   /** Marks a ticket failed after its launch fails; the ticket waits until new human input or an explicit retry arrives. */
   private launchFailed(ticketId: string, assignmentId: string, error: unknown): void {
     const ticket = this.host.store.tickets.get(ticketId)
-    // Any item of a plan may fail to launch, not only the last one created: the failure belongs to the item that asked.
-    const target = ticket?.assignments.find(item => item.id === assignmentId && item.state !== 'ended')
-    if (!ticket || !liveTicket(ticket) || !target) return
+    if (!ticket || !liveTicket(ticket) || !launchFailureBelongs(ticket, assignmentId)) return
     this.failed(ticketId, String(error), this.attempts.get(`launch:${assignmentId}`) ?? 0)
   }
   /**

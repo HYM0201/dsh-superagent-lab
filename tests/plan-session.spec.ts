@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { planSessionId, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
-import type { Assignment } from '../src/core/model.ts'
+import { launchFailureBelongs, planSessionId, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
+import type { Assignment, Ticket } from '../src/core/model.ts'
 
 const TICKET = '626db8577c612614238b375b304da7f7'
 
@@ -23,5 +23,27 @@ describe('worker sessions for a split ticket', () => {
     expect(ticketOfSession(planSessionId(TICKET, 't1'))).toBe(TICKET)
     expect(ticketOfSession('session-dc4aa9b3-a2c9-4336-a635-977cb6cc8037')).toBeUndefined()
     expect(ticketOfSession('worker-task-')).toBeUndefined()
+  })
+})
+
+const ticketWith = (states: Array<'pending' | 'running' | 'ended'>): Ticket => ({
+  id: TICKET, title: 't', decisionId: 'd', mandate: { strength: 'explicit', policyVersion: 'v', basis: { via: 'listed' }, actor: { source: 'chat', id: 'a' } },
+  channels: [], assignments: states.map((state, index) => ({ id: `a${index + 1}`, state, createdAt: '2026-11-05T00:00:00.000Z' })),
+  inputs: [], undelivered: [], createdAt: '2026-11-05T00:00:00.000Z', updatedAt: '2026-11-05T00:00:00.000Z',
+  origin: { triggerId: '1', triggerIds: ['1'] },
+} as never)
+
+describe('a launch failure of one item of a plan', () => {
+  it('belongs to that item even when another item was created after it', () => {
+    const ticket = ticketWith(['running', 'running'])
+    // The first item is not the latest: the old rule compared against the last assignment and dropped this failure.
+    expect(launchFailureBelongs(ticket, 'a1')).toBe(true)
+    expect(launchFailureBelongs(ticket, 'a2')).toBe(true)
+  })
+
+  it('is ignored for an item that already ended, or for an assignment this ticket never had', () => {
+    const ticket = ticketWith(['ended', 'running'])
+    expect(launchFailureBelongs(ticket, 'a1')).toBe(false)
+    expect(launchFailureBelongs(ticket, 'a9')).toBe(false)
   })
 })
