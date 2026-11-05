@@ -676,11 +676,19 @@ export class DshExecutor implements Executor {
     const card = told || !source ? undefined : await this.triggerCard(ticket, source.id)
     if (!current()) return
     const batch = told ? [] : batchOf(this.host, ticket).map(batchLine)
+    // An item of a plan is told its own scope, never the request the Ticket was opened with: a worker that reads the
+    // whole request does the whole request, and the other items then find their work already done.
+    const plan = assignment.subtask ? ticket.plans?.find(item => item.id === assignment.subtask!.planId) : undefined
+    const itemOfPlan = plan?.subtasks.find(entry => entry.id === assignment.subtask!.subtaskId)
+    const scope = plan && itemOfPlan
+      ? { subtask: { id: itemOfPlan.id, of: plan.subtasks.length, artifacts: itemOfPlan.artifacts,
+          ...itemOfPlan.acceptance ? { acceptance: itemOfPlan.acceptance } : {} } }
+      : {}
     // A Session that lost the first message is told what the earlier Assignments left behind, so it continues them.
     const progress = told ? undefined : progressOf(ticket, assignment)
     const text = told ? JSON.stringify({ ticket_id: ticket.id, assignment: ticket.assignments.length, ...retried })
-      : JSON.stringify({ ticket_id: ticket.id, title: ticket.title, ...(brief ? { assignment: brief } : {}),
-        ...(read ? { assignment_chars: chars, assignment_read: read } : {}), ...(card ? { trigger: card } : {}),
+      : JSON.stringify({ ticket_id: ticket.id, title: itemOfPlan?.title ?? ticket.title, ...(brief ? { assignment: brief } : {}),
+        ...(read ? { assignment_chars: chars, assignment_read: read } : {}), ...(card && !plan ? { trigger: card } : {}), ...scope,
         ...(batch.length ? { batch } : {}), ...(progress ? { progress } : {}), ...retried })
     const requestId = later ? `assignment:${ticket.id}:${assignment.id}` : first
     await this.host.sessions.prompt(sessionId, requestId, text, 'queue',

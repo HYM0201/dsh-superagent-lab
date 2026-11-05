@@ -193,8 +193,9 @@ export class Tickets extends EnginePart {
     const target = assignment.subtask
     const plan = ticket.plans?.find(item => item.id === target?.planId)
     if (!target || !plan) return
-    assignment.state = 'ended'
-    assignment.endedAt = at
+    // Only an ending ends the Assignment: a progress report leaves it running, so the same worker can report again.
+    const ending = state === 'ready' || state === 'failed' || state === 'blocked' || state === 'dropped'
+    if (ending) { assignment.state = 'ended'; assignment.endedAt = at }
     if (state === 'ready') {
       finishSubtask(plan, target.subtaskId, { state, summary, at }, at)
     } else if (state === 'failed' || state === 'blocked' || state === 'dropped') {

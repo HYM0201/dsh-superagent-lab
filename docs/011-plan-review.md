@@ -35,3 +35,23 @@
 2. `PUT settings/executor` 打开 `plan.enabled`（其余默认：6 项、单层、240 / 1200 / 3600 秒）；
 3. 发一条三件的复合请求，看是否拆成三项、三项是否各有自己的会话、失败项是否连带跳过；
 4. 真机确认后再决定限制 1 和 2 要不要改。
+
+## Independent review (a sub-agent, 2026-11-05 14:05)
+
+The Codex reviewer could not run (no balance), so the same brief went to a DSH sub-agent. Verdict: **not ready**. What it
+found, and where each item stands after this pass:
+
+| # | Severity | Finding | State |
+|---|---|---|---|
+| 1 | blocker | `src/core/assignments.ts:110` routes a report by "first running Assignment", and `orchestrator_report` carries no identity: with two independent items, the second item's `ready` finishes the first. | **Open.** Needs the worker's identity threaded from the tool to `Assignments.report`. |
+| 2 | blocker | `src/core/tickets.ts:196` set `assignment.state = 'ended'` before the branch, so a `progress` report ended the Assignment and the next report threw `assignmentEnded`. | Fixed: only a terminal report ends it. |
+| 3 | should-fix | `launchFailed` still requires the newest Assignment, so a failed launch of an earlier item is swallowed. | Open. |
+| 4 | should-fix | Input delivery, `stopWork` and `resume` still address the Ticket's Session: a person's message during a plan creates an ownerless `worker-<ticket>` Session, and only the first running item is resumed after a restart. | Open, and now stated as a limit rather than implied to work. |
+| 5 | should-fix | `'stopped'` is unreachable: nothing sets `plan.state = 'stopped'` when a person stops the Ticket. | Open. |
+| 6 | nit | `Date.parse` failure yields `NaN`, so both deadline checks are false and a plan never expires. | Open. |
+
+Two of its test-quality claims are accepted: `tests/plan-run.spec.ts` calls `engine.subtaskReported` with an Assignment
+directly, so neither blocker 1 nor 2 was ever exercised through `engine.report`; and the progress test asserted the item
+was still `running` without asserting its Assignment was still usable — which is exactly what blocker 2 broke.
+
+The 40 plan tests still pass after fix 2, which is the point the reviewer made: they do not cover the routes that failed.
