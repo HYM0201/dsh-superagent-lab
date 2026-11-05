@@ -575,7 +575,9 @@ export class DshExecutor implements Executor {
   /** Marks a ticket failed after its launch fails; the ticket waits until new human input or an explicit retry arrives. */
   private launchFailed(ticketId: string, assignmentId: string, error: unknown): void {
     const ticket = this.host.store.tickets.get(ticketId)
-    if (!ticket || !liveTicket(ticket) || latestAssignment(ticket)?.id !== assignmentId) return
+    // Any item of a plan may fail to launch, not only the last one created: the failure belongs to the item that asked.
+    const target = ticket?.assignments.find(item => item.id === assignmentId && item.state !== 'ended')
+    if (!ticket || !liveTicket(ticket) || !target) return
     this.failed(ticketId, String(error), this.attempts.get(`launch:${assignmentId}`) ?? 0)
   }
   /**
