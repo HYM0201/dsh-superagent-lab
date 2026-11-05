@@ -6,6 +6,7 @@ import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignmen
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
   TicketRefusal, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
+import { blockDependents, failSubtask, finishSubtask, ready, settlePlan, settledPlan, startSubtask, type PlanRun, type Subtask } from './plan.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
 import { canRetry } from './stage.ts'
@@ -110,8 +111,126 @@ export class Tickets extends EnginePart {
       this.emit('ticket.created', { ticketId: id, decisionId, strength: mandate.strength })
       return
     }
-    this.options.executor.start(this.require(id), assignment)
+    // A host that splits work asks for the plan here and starts nobody: the sub-tasks start as their dependencies allow,
+    // and the Ticket's own worker never runs. An unfinished or refused plan is handled by `planReady` / `planFailed`.
+    if (this.options.plan?.wanted(ticket)) {
+      this.options.plan.request(ticket, id)
+      this.emit('ticket.created', { ticketId: id, decisionId, strength: mandate.strength })
+      return
+    }
+    this.launch(this.require(id), assignment)
     this.emit('ticket.created', { ticketId: id, decisionId, strength: mandate.strength })
+  }
+
+  /**
+   * Starts one assignment, on a Session of its own when it runs a sub-task.
+   *
+   * The single place that decides this, so every path that starts work — an accept, an approval, a wake, a retry, a
+   * resume — inherits it rather than repeating the choice.
+   */
+  private launch(ticket: Ticket, assignment: Assignment): void {
+    if (assignment.subtask && this.options.executor.startSubtask) {
+      this.options.executor.startSubtask(ticket, assignment)
+      return
+    }
+    this.options.executor.start(ticket, assignment)
+  }
+
+  /**
+   * Records the plan a host produced for this Ticket, and starts whatever can start now.
+   *
+   * Everything is re-read inside: a plan can arrive after the person stopped the Ticket, or after a second plan was
+   * already accepted, and neither may start a worker.
+   */
+  planReady(ticketId: string, plan: PlanRun, at = this.now()): void {
+    const ticket = this.require(ticketId)
+    if (!liveTicket(ticket)) return
+    if (ticket.plans?.some(item => item.id === plan.id)) return
+    ticket.plans = [...ticket.plans ?? [], { ...plan, createdAt: plan.createdAt || at, updatedAt: at }]
+    this.repo.tickets.save(ticket)
+    this.pumpPlan(ticket, at)
+  }
+
+  /** Ends a Ticket whose plan could not be produced, saying why rather than leaving it waiting for a worker that never starts. */
+  planFailed(ticketId: string, reason: string, at = this.now()): void {
+    const ticket = this.repo.tickets.get(ticketId)
+    if (!ticket || !liveTicket(ticket)) return
+    this.end(ticketId, 'executor', 'dropped', at, reason)
+  }
+
+  /**
+   * The plan a live Ticket is running, which is the last one that has not been settled or stopped.
+   *
+   * Read from `state` rather than from `settledPlan`, because a round whose items have all settled still has to end the
+   * Ticket: the round is over when `settlePlan` says so, not when the last item reports.
+   */
+  private runningPlan(ticket: Ticket): PlanRun | undefined {
+    return [...ticket.plans ?? []].reverse().find(plan => plan.state === 'running')
+  }
+
+  /** Starts every sub-task whose dependencies are done, and settles the Ticket once nothing is left to wait for. */
+  private pumpPlan(ticket: Ticket, at: string): void {
+    const plan = this.runningPlan(ticket)
+    if (!plan) return
+    for (const task of ready(plan)) {
+      const assignment = this.newAssignment(ticket)
+      assignment.subtask = { planId: plan.id, subtaskId: task.id }
+      startSubtask(plan, task.id, assignment.id, at)
+      this.repo.tickets.save(ticket)
+      this.launch(ticket, assignment)
+    }
+    this.settleIfDone(ticket, plan, at)
+  }
+
+  /**
+   * Records what a sub-task's worker reported: done, failed, or skipped behind a failure, then starts what that unblocks.
+   *
+   * `ready` is the only state that counts as success. A `blocked` or `dropped` report is a failure here even though the
+   * worker stayed alive, because the plan cannot move past it.
+   */
+  subtaskReported(ticketId: string, assignment: Assignment, state: string, summary: string, at = this.now()): void {
+    const ticket = this.require(ticketId)
+    const target = assignment.subtask
+    const plan = ticket.plans?.find(item => item.id === target?.planId)
+    if (!target || !plan) return
+    assignment.state = 'ended'
+    assignment.endedAt = at
+    if (state === 'ready') {
+      finishSubtask(plan, target.subtaskId, { state, summary, at }, at)
+    } else if (state === 'failed' || state === 'blocked' || state === 'dropped') {
+      const reason = summary || `its worker reported ${state}`
+      assignment.endedReason = reason
+      failSubtask(plan, target.subtaskId, reason, at)
+      blockDependents(plan, target.subtaskId, reason)
+    } else {
+      // A waiting report is progress, not an ending: keep the sub-task running and wait for the next one.
+      this.repo.tickets.save(ticket)
+      return
+    }
+    plan.updatedAt = at
+    ticket.updatedAt = at
+    this.repo.tickets.save(ticket)
+    this.pumpPlan(ticket, at)
+  }
+
+  /** Ends the Ticket once every sub-task has settled, with the outcome the plan's summary already states. */
+  private settleIfDone(ticket: Ticket, plan: PlanRun, at: string): void {
+    if (!settledPlan(plan)) return
+    const state = settlePlan(plan, at)
+    plan.updatedAt = at
+    const total = plan.subtasks.length
+    const done = plan.subtasks.filter(task => task.state === 'done').length
+    const blocked = plan.subtasks.filter(task => task.state === 'skipped').length
+    const failed = plan.subtasks.filter(task => task.state === 'failed').length
+    this.repo.tickets.save(ticket)
+    if (state === 'done') {
+      this.end(ticket.id, 'executor', 'completed', at)
+      return
+    }
+    const pieces = [`${done}/${total} done`]
+    if (failed) pieces.push(`${failed} failed`)
+    if (blocked) pieces.push(`${blocked} skipped`)
+    this.end(ticket.id, 'executor', 'dropped', at, `the plan finished ${pieces.join(', ')}`)
   }
   /**
    * Subscribes an open ticket to `thread` and records it in `ticket.follows` (`own` when opened by the ticket).
@@ -234,7 +353,7 @@ export class Tickets extends EnginePart {
     ticket.updatedAt = this.now()
     this.repo.tickets.save(ticket)
     this.options.executor.stop(ticket, latest, 'retried')
-    this.options.executor.start(ticket, assignment)
+    this.launch(ticket, assignment)
     return ticket
   }
   /**
@@ -302,7 +421,7 @@ export class Tickets extends EnginePart {
     if (!liveTicket(ticket) || held || waiting) return
     const running = runningAssignment(ticket), latest = latestAssignment(ticket)
     if (running) this.options.executor.deliver(ticket, running)
-    else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.options.executor.start(ticket, latest)
+    else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.launch(ticket, latest)
   }
   /** Everything the request said: its title and the words of every Trigger that reached it. */
   private requestText(ticket: Ticket): string {
@@ -331,7 +450,7 @@ export class Tickets extends EnginePart {
     ticket.updatedAt = at
     this.repo.tickets.save(ticket)
     const latest = latestAssignment(ticket)
-    if (latest?.state === 'pending') this.options.executor.start(ticket, latest)
+    if (latest?.state === 'pending') this.launch(ticket, latest)
     return true
   }
 
@@ -368,7 +487,7 @@ export class Tickets extends EnginePart {
     const resumed: TicketInput = { id: key('input', ticket.id, 'resumed', first.triggerId), kind: 'resumed', triggerId: first.triggerId, at }
     ticket.inputs.push(resumed); ticket.undelivered.unshift(resumed.id)
     this.repo.tickets.save(ticket)
-    this.options.executor.start(ticket, assignment)
+    this.launch(ticket, assignment)
     this.emit('ticket.resumed', { ticketId, triggerId: first.triggerId })
   }
   /** The Triggers of a ticket's trigger Inputs, or of those of them whose Input ids are `ids`. */
@@ -431,7 +550,7 @@ export class Tickets extends EnginePart {
     const input: TicketInput = { id: key('input', ticket.id, 'restart', assignment.id), kind: 'text', text: note, at }
     ticket.inputs.push(input); ticket.undelivered.push(input.id); ticket.updatedAt = at
     this.repo.tickets.save(ticket)
-    this.options.executor.start(ticket, assignment)
+    this.launch(ticket, assignment)
   }
   /**
    * Put back, ahead of what waits, the Trigger Inputs delivered to `replaced` that no step of its worker took: a cancel may

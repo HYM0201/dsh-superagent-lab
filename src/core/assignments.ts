@@ -125,6 +125,12 @@ export class Assignments extends EnginePart {
     if (report.answers) this.takeUp(ticketId, report.answers)
     if (report.state === 'blocked' || report.state === 'failed') ticket.undelivered = ticket.undelivered.filter(id => !automatic(ticket.inputs.find(input => input.id === id)))
     this.repo.tickets.save(ticket)
+    // A sub-task's report is about that item, not about the Ticket: the plan starts what it unblocks and ends the Ticket
+    // once nothing is left, so the single-worker ending below must not run for it.
+    if (assignment.subtask) {
+      this.tickets.subtaskReported(ticketId, assignment, report.state, report.summary, at)
+      return this.require(ticketId)
+    }
     // A ticket that follows Threads ends with them: a ready report ends it only once followsDone holds, with that outcome.
     const ready = !ticket.follows?.length ? 'completed' : this.tickets.followsDone(ticket)?.outcome
     // A dropped report after a close the ticket deferred ends it as the close did, which its final notice tells.

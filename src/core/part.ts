@@ -2,7 +2,7 @@
 import { UserError } from './errors.ts'
 import { followupOwners, reached, threadKey } from './model.ts'
 import type { Thread, ThreadRef, Ticket, Trigger } from './model.ts'
-import type { Assessor, AssessmentOutcome, DomainEvent, DomainEvents, Executor, Outbox, Policy, Repositories, SourceScope } from './ports.ts'
+import type { Assessor, AssessmentOutcome, DomainEvent, DomainEvents, Executor, Outbox, PlanSwitch, Policy, Repositories, SourceScope } from './ports.ts'
 
 export interface EngineOptions {
   repo: Repositories
@@ -20,6 +20,8 @@ export interface EngineOptions {
    * directory holding no such file, the ticket falls back to reading the names a request spelled out.
    */
   artifacts?: (ticket: Ticket) => WorkerArtifacts | undefined
+  /** Whether this Ticket is split into sub-tasks, and who asks for the plan. Absent, every Ticket keeps one worker. */
+  plan?: PlanSwitch
   now?: () => string
   emit?: (event: DomainEvent) => void
 }

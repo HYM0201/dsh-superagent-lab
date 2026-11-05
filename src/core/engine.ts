@@ -1,7 +1,8 @@
 /** The domain Engine: the single entry point of the core, and the role interfaces its callers receive. */
 import { UserError } from './errors.ts'
 import { isoTime, liveTicket } from './model.ts'
-import type { ChannelRef, Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.ts'
+import type { Assignment, ChannelRef, Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.ts'
+import type { PlanRun } from './plan.ts'
 import type { Candidate, Repositories } from './ports.ts'
 import type { EngineOptions } from './part.ts'
 import { Assignments, type WorkerReport } from './assignments.ts'
@@ -237,6 +238,25 @@ export class Engine {
    * answer, or a question or answer that names a message that is not a person's or did not reach the ticket.
    */
   report(ticketId: string, report: WorkerReport): Ticket { return this.repo.atomic(() => this.assignments.report(ticketId, report)) }
+  /**
+   * Records the plan a host produced for this Ticket and starts every item whose dependencies are already done.
+   *
+   * The plan arrives after the accept, from a model call that must not run inside the accept's transaction: this is the
+   * only way back in. A plan for a Ticket that has since ended is ignored, so a slow answer cannot start work for a person
+   * who stopped it.
+   */
+  planReady(ticketId: string, plan: PlanRun): void { this.repo.atomic(() => { this.tickets.planReady(ticketId, plan) }) }
+  /** Ends a Ticket whose plan could not be produced, saying why instead of leaving it waiting for a worker that never starts. */
+  planFailed(ticketId: string, reason: string): void { this.repo.atomic(() => { this.tickets.planFailed(ticketId, reason) }) }
+  /**
+   * Records what a sub-task's worker reported, and starts whatever that unblocks.
+   *
+   * Called by the Assignments when the report belongs to a sub-task, so the Ticket ends with its plan rather than with the
+   * first worker that happens to finish.
+   */
+  subtaskReported(ticketId: string, assignment: Assignment, state: string, summary: string): void {
+    this.repo.atomic(() => { this.tickets.subtaskReported(ticketId, assignment, state, summary) })
+  }
   /**
    * Handles an assignment that was running when the host stopped: restarts it with a recovery note unless its latest report is
    * `waiting`, `ready`, `blocked`, or `failed` and no Input reached its worker after that report, in which case it keeps its

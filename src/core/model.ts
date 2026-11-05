@@ -223,6 +223,14 @@ export type ReportState = 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed
 export interface Assignment {
   id: string
   state: AssignmentState
+  /**
+   * The sub-task this Assignment runs, when the Ticket was split into a plan.
+   *
+   * Its presence is what tells a worker apart from the Ticket's own single hand-off: the executor starts one Session per
+   * sub-task and writes each report where the plan expects it, and the Ticket ends when the plan settles rather than when
+   * any one worker reports.
+   */
+  subtask?: { planId: string; subtaskId: string }
   createdAt: string
   startedAt?: string
   endedAt?: string

@@ -62,12 +62,35 @@ export interface Executor {
   /** Queue a pending assignment for launch; reports back through `Engine.assignmentStarted` or a `failed` report. */
   start(ticket: Ticket, assignment: Assignment): void
   /**
+   * Queue a sub-task's assignment for launch, in a Session of its own.
+   *
+   * Separate from `start` because a plan runs several items of one Ticket at once: they cannot share the Ticket's worker
+   * Session, and each needs its report written where the plan reads it. An Executor that does not implement this is one
+   * this host cannot split work on, so the plan layer stays switched off for it rather than running items in series behind
+   * a shared turn.
+   */
+  startSubtask?(ticket: Ticket, assignment: Assignment): void
+  /**
    * Queue delivery of the ticket's waiting Inputs to its running assignment; reports back through `Engine.inputsDelivered`
    * or `Engine.deliveryFailed`, and through `Engine.inputsRead` once its worker's Session takes them into a step.
    */
   deliver(ticket: Ticket, assignment: Assignment): void
   /** End an assignment's work, such as cancelling its Session's turn; called after the ticket or assignment has already ended in the domain. */
   stop(ticket: Ticket, assignment: Assignment, reason: string): void
+}
+
+/**
+ * Whether a Ticket is split before work starts, and who does the splitting.
+ *
+ * A narrow port on purpose: the domain decides that a Ticket may have a plan, but it does not know that a plan comes from
+ * a model call, and it must not wait for one inside a transaction. The host answers asynchronously through
+ * `Tickets.planReady` or `Tickets.planFailed`.
+ */
+export interface PlanSwitch {
+  /** Whether this host splits this Ticket; false leaves the single-worker hand-off exactly as it was. */
+  wanted(ticket: Ticket): boolean
+  /** Asks for the plan. Called inside the accept, so an implementation only queues work and returns. */
+  request(ticket: Ticket, ticketId: string): void
 }
 
 /** A message for a Channel; `ticketId` names the Ticket it is for, when there is one. */
