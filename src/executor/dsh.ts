@@ -643,14 +643,20 @@ export class DshExecutor implements Executor {
     })
     if (!current()) return
     if (!current()) return
-    const sessionId = workerSessionId(ticket.id)
+    // An item of a plan runs in its own Session: one Session cannot run two turns at once, so sharing the
+    // Ticket's session would make the second item wait behind the first and report into the same transcript.
+    const sessionId = sessionOf(ticket.id, assignment)
+    const item = assignment.subtask
+      ? ticket.plans?.find(plan => plan.id === assignment.subtask!.planId)?.subtasks.find(entry => entry.id === assignment.subtask!.subtaskId)
+      : undefined
+    const title = item?.title ?? ticket.title
     // The kind the accept recorded picks the model, and the choice is made here rather than inside `ensure` because this
     // is where the Ticket is in hand; a candidate that cannot be reached falls back to the main model instead of failing,
     // and the fallback is recorded on the ticket so a person can tell it apart from a configured choice.
     const route = await this.workerModel(ticket)
     // Recorded before the Session exists, so a launch that fails later still tells a person which model it was aiming at.
     this.recordModel(ticket.id, assignment.id, route)
-    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker', route.model)
+    const agent = await this.host.sessions.ensure(sessionId, workspace, title, 'worker', route.model)
     if (!current()) return
     // The background work of the Assignment this one replaces stops first, so its end does not clear this one's message.
     await this.stopped(ticket.id)
