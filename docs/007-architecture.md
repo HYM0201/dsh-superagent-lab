@@ -431,8 +431,6 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 | Test | Covers |
 | --- | --- |
-| 	ests/plan.spec.ts | A plan keeps the model order behind host ids, refuses an empty plan, a duplicate id, an unknown dependency, a self-dependency, a loop and more items than allowed, offers ready items together, blocks what sits behind a failure, and settles as done, partial or failed under two deadlines |
-| 	ests/planning.spec.ts | A planning answer that can be run is kept as it is, one that cannot is asked again with the complaint attached, a second bad answer ends the round, and a failed call is not retried |
 | `tests/plan.spec.ts` | A plan keeps the model order behind host ids, refuses an empty plan, a duplicate id, an unknown dependency, a self-dependency, a loop and more items than allowed, offers ready items together, blocks what sits behind a failure, and settles as done, partial or failed under two deadlines |
 | `tests/planning.spec.ts` | A planning answer that can be run is kept as it is, one that cannot is asked again with the complaint attached, a second bad answer ends the round, and a failed call is not retried |
 | `tests/plan-run.spec.ts` | Splitting a Ticket into a plan: what starts at once, what waits for what, what a failure blocks, and the ending the round produces |
