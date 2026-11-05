@@ -25,7 +25,7 @@ import type { SetupProblem } from '../setup.ts'
 import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
-import { askAssessment, assessModelFn } from './assess-model.ts'
+import { askAssessment, assessModelFn, JUDGE_MS } from './assess-model.ts'
 import { KV } from '../kv.ts'
 import { Store } from './store.ts'
 import { evalsHealth } from './views/overview.ts'
@@ -166,7 +166,7 @@ export class Runtime extends Service implements SourceHost {
             const rules = current.policy.rules.filter(rule => rule.enabled)
               .map(rule => ({ id: rule.id, name: rule.name, instruction: rule.instruction }))
             const ask = assessModelFn(this.ctx, route)
-            return await askAssessment(ask, rules, candidate, AbortSignal.any([signal, AbortSignal.timeout(90_000)]))
+            return await askAssessment(ask, rules, candidate, AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]))
           } catch (error) {
             // A judgement that fails on every Eval is indistinguishable from one that was never configured, and this
             // host's stdout is not readable. The failure goes next to the state it concerns, so it can be read later.

@@ -73,3 +73,12 @@ it('gives up after the second answer, so a model that never answers costs two ca
   await expect(askAssessment(ask, rules, candidate, new AbortController().signal)).rejects.toThrow('no JSON object')
   expect(calls).toBe(2)
 })
+it('does not ask a second time when the first call itself failed, because the deadline is the thing that ran out', async () => {
+  let calls = 0
+  const ask = async (): Promise<string> => {
+    calls += 1
+    throw new Error('This operation was aborted')
+  }
+  await expect(askAssessment(ask, rules, candidate, new AbortController().signal)).rejects.toThrow('aborted')
+  expect(calls).toBe(1)
+})

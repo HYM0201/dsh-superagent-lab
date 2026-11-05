@@ -654,3 +654,19 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 改法：兜底改走 `record(triggerId, result)`——同样用 `assessmentOutcome(result, settings, candidate.strength)` 算结论、同样交给 `Engine.decide` 做策略校验，只是不经过那条「有会话在，让它去路由」的守卫。有会话时它仍然先答，兜底只在没人答时发言。
 
 判断方式：给兜底写测试时，只用一个 `inferred` 候选是不够的——那恰好是 `decide` 放行的形状。必须再加一条 `strength: 'explicit'` 的用例，否则这条路坏了整夜都不会红。
+
+## 50 判定预算要按「慢模型 + 长请求」算，不能按秒表
+
+同一套兜底，一条「建一个文件」的请求 69 秒内出决策，一条「读目录写 800 字摘要」的请求挂满 5 分钟没有任何决策。
+
+| 读数 | 值 | 说明 |
+| --- | --- | --- |
+| 配置的判定模型首 token | 27 118 ms | `sessionStats.ttftMs`，14 次请求平均 45 秒 |
+| 旧预算 | 90 秒 | `AbortSignal.timeout(90_000)` 包住两次尝试 |
+| 长请求的结果 | 没有 decision | 兜底抛错被 `catch` 吞掉，与「没配 judge」无法区分 |
+
+三条事实：①预算是**整段判定**的墙钟时间，长请求的提示词更长、输出更长，90 秒在慢模型上不够；②`askAssessment` 只在**解析失败**时重问，超时抛错不重问——这是对的，但意味着预算用完就等于没判；③吞吐失败必须留痕，否则「插件不理我」和「判定超时」在界面上长得一样。
+
+改法：`JUDGE_MS = 240_000`（`src/app/assess-model.ts` 导出），`runtime.ts` 的 judge 用它做 `AbortSignal.timeout`；失败写 `judge.log`（`4ec9172`）。
+
+判断方式：一条明确的请求 45–90 秒内应出现 decision；超过 240 秒仍没有，先看 `judge.log` 里的错误原文，再决定是加预算还是换模型——不要靠猜。

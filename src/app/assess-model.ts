@@ -34,6 +34,15 @@ export interface AssessRule {
 const ASSESS_MAX_TOKENS = 1500
 
 /**
+ * How long one judgement may take, both attempts included.
+ *
+ * A configured evaluation model can spend tens of seconds on its first token, and a request that names several files
+ * asks for a longer answer than a one-line one. A budget sized for a fast model turns every heavy request into a
+ * silent timeout, which reads as "the plugin ignored me" rather than "the judgement was slow".
+ */
+export const JUDGE_MS = 240_000
+
+/**
  * Builds the prompt: the instructions, the enabled rules, the message, and the tickets already opened on the thread.
  * @param rules - every enabled rule, which the answer must judge exactly once each.
  * @param candidate - the evaluation being decided.
