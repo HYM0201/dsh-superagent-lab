@@ -66,3 +66,20 @@ The 40 plan tests still pass after fix 2, which is the point the reviewer made: 
 | 4 | Stopping a Ticket now stops its plan: running items fail, waiting items are skipped | `tests/plan-report.spec.ts` ("stops the plan with the ticket") |
 | 5 | An unreadable timestamp counts as expired instead of never timing out | `tests/plan.spec.ts` ("treats an unreadable timestamp as already expired") |
 | 6 | `tests/plan-run.spec.ts` reports through `engine.report`, so a misrouted report is visible | that file; reverting the routing turns it red |
+
+## What P3 changed, and the one part it deliberately left out
+
+| Item | State | Where |
+| --- | --- | --- |
+| A queued input is delivered to its own item's Session, not to `worker-<ticketId>` | Fixed | `src/executor/dsh.ts` `deliverQueued` / `deliverInput` use `sessionOf` |
+| Stopping a ticket stops every Session its items run in | Fixed | `sessionsOf` + `stopWork` stop each of them under one tracked promise |
+| A ticket counts as running while any of its items still works | Fixed | `running(ticket)` asks each running Assignment's Session |
+| A restart interrupts every running item and re-queues every pending one | Fixed | `resume()` iterates `assignments` instead of the first and the last |
+
+### Known limitation: one message still reaches one item
+
+A person's message on a Thread a plan owns is delivered to one Assignment — the running item the executor picks — not fanned
+out to every running item at once. Fanning out would mean one person's sentence starts several model turns and produces
+several replies, which is a product decision about what a message means to a plan, not a repair of a defect. Until that is
+decided, the honest description is: the message reaches the ticket, one item reads it, and the summary notice is how the
+person learns what ran.
