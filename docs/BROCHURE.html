@@ -478,10 +478,10 @@
     </tr>
   </table>
 
-  <h3 style="margin-top:2.5mm">这一轮做完的十六件事</h3>
+  <h3 style="margin-top:2.5mm">这一轮做完的十七件事</h3>
   <div class="sub" style="margin-bottom:1.5mm">每条都有测试，且都验证过「删掉这个改动测试就会红」。</div>
 
-  <div style="columns:2;column-gap:6mm;font-size:6.9pt;line-height:1.22">
+  <div style="columns:2;column-gap:6mm;font-size:6.6pt;line-height:1.16">
       <ul class="tight" style="margin:0;padding-left:3.5mm">
         <li><b>收尾核对产物</b>（<code>4c9220d</code>）结束前按原话里的路径核对磁盘，缺了写进 ended.reason 并提示。</li>
         <li><b>按 report.json 对账</b>（<code>f583382</code>）优先按 worker 交回的 changedFiles 核对，读不到才退回文字抽取。</li>
@@ -499,10 +499,11 @@
         <li><b>可安装</b>（<code>33d73a9</code>）版本 0.2.0，009-install.md 与打包白名单对齐。</li>
         <li><b>一次请求只回一句</b>（<code>e4c9667</code>）结果原文回到会话，不再被「已转交」顶掉；回执与 hold-off 不再各换一轮回答。</li>
         <li><b>定时可以说「每周」和「每隔 N 分钟」</b>（<code>43ba085</code>）daily／weekly／every 三选一，到点各开一次，重启不重复。</li>
+        <li><b>判定给足时间</b>（<code>eb9f126</code>）预算 240 秒，长请求不再被 90 秒的秒表掐断成静默超时。</li>
       </ul>
   </div>
 
-  <div class="callout warn" style="margin-top:1.5mm;padding-top:2mm;padding-bottom:2mm;font-size:8pt">
+  <div class="callout warn" style="margin-top:1mm;padding-top:1.6mm;padding-bottom:1.6mm;font-size:7.4pt">
     还没做的：工单 DAG（要子任务与依赖调度，无真实场景）；<code>gh</code> 与命令黑名单仍全宿主。见 <code>pitfalls.md</code> §38–§45。
   </div>
 
