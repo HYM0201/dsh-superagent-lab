@@ -129,6 +129,7 @@ export class MasterAssessor implements Assessor {
       this.arm(evalId, triggerId)
     }, { limit: () => host.paused() ? 0 : 4 })
   }
+  /** Decides `candidate` at once when a judgement call is configured, and otherwise asks the main Session for it. */
   /** Enqueues an `assessment` effect to deliver `candidate`'s card to the main Session. */
   request(candidate: Candidate): void {
     this.host.effects.enqueue('assessment', candidate.evalId, { triggerId: candidate.triggers[0]!.id })

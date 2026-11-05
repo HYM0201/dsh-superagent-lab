@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { readArtifacts } from './artifacts.ts'
-import { existsSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockSync } from 'proper-lockfile'
 import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
@@ -159,13 +159,23 @@ export class Runtime extends Service implements SourceHost {
         // reads its card. This decides the Eval instead when nothing came back in time, so a message never expires
         // unjudged just because the Session was not awake.
         judge: async (candidate, signal) => {
-          const current = store.settings()
-          const route = reviewRoute(namedModels(current).find(named => named.role === 'eval'))
-          if (!route) throw new Error('No evaluation model is configured')
-          const rules = current.policy.rules.filter(rule => rule.enabled)
-            .map(rule => ({ id: rule.id, name: rule.name, instruction: rule.instruction }))
-          const ask = assessModelFn(this.ctx, route)
-          return askAssessment(ask, rules, candidate, AbortSignal.any([signal, AbortSignal.timeout(90_000)]))
+          try {
+            const current = store.settings()
+            const route = reviewRoute(namedModels(current).find(named => named.role === 'eval'))
+            if (!route) throw new Error('No evaluation model is configured')
+            const rules = current.policy.rules.filter(rule => rule.enabled)
+              .map(rule => ({ id: rule.id, name: rule.name, instruction: rule.instruction }))
+            const ask = assessModelFn(this.ctx, route)
+            return await askAssessment(ask, rules, candidate, AbortSignal.any([signal, AbortSignal.timeout(90_000)]))
+          } catch (error) {
+            // A judgement that fails on every Eval is indistinguishable from one that was never configured, and this
+            // host's stdout is not readable. The failure goes next to the state it concerns, so it can be read later.
+            try {
+              appendFileSync(join(machine.stateDir, 'judge.log'),
+                `${new Date().toISOString()} ${candidate.evalId} ${error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error)}\n`)
+            } catch { /* A log that cannot be written must not replace the failure it describes. */ }
+            throw error
+          }
         } })
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() })
       const { assessor, executor } = this
