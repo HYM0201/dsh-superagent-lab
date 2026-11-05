@@ -437,6 +437,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/planning.spec.ts` | A planning answer that can be run is kept as it is, one that cannot is asked again with the complaint attached, a second bad answer ends the round, and a failed call is not retried |
 | `tests/plan-run.spec.ts` | Splitting a Ticket into a plan: what starts at once, what waits for what, what a failure blocks, and the ending the round produces |
 | `tests/plan-session.spec.ts` | That each item of a split Ticket runs in a Session of its own, and that either kind of worker Session names the Ticket it belongs to |
+| `tests/plan-report.spec.ts` | The report of an item reaches that item: each worker Session names its sub-task, and a report is refused rather than recorded against another item. |
 | `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
 | `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again in that occurrence, again the next day, only on a weekly entry's own weekdays, once per interval bucket, never when disabled or unbound, and names the same Trigger for the same occurrence |
 | `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |

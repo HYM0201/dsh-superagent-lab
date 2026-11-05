@@ -2,7 +2,7 @@
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, liveTicket, runningAssignment } from './model.ts'
-import type { ReportState, Ticket } from './model.ts'
+import type { Assignment, ReportState, Ticket } from './model.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
 import { automatic, type Tickets } from './tickets.ts'
@@ -47,9 +47,10 @@ export class Assignments extends EnginePart {
    */
   delivered(ticketId: string, assignmentId: string, inputIds: string[]): void {
     const ticket = this.running(ticketId, assignmentId)
-    if (!ticket) return
+    const assignment = ticket && this.assignmentOn(ticket, assignmentId)
+    if (!ticket || !assignment) return
     ticket.undelivered = ticket.undelivered.filter(id => !inputIds.includes(id)); ticket.updatedAt = this.now()
-    runningAssignment(ticket)!.deliveredAt = ticket.updatedAt
+    assignment.deliveredAt = ticket.updatedAt
     for (const input of ticket.inputs) {
       if (input.kind === 'trigger' && inputIds.includes(input.id)) { input.readAt ??= null; input.deliveredTo = assignmentId }
     }
@@ -65,8 +66,9 @@ export class Assignments extends EnginePart {
   }
   turnEnded(ticketId: string, assignmentId: string): void {
     const ticket = this.running(ticketId, assignmentId)
-    if (!ticket) return
-    runningAssignment(ticket)!.idleAt = this.now()
+    const assignment = ticket && this.assignmentOn(ticket, assignmentId)
+    if (!ticket || !assignment) return
+    assignment.idleAt = this.now()
     this.repo.tickets.save(ticket)
   }
   deliveryFailed(ticketId: string, assignmentId: string, error: string): void {
@@ -82,7 +84,7 @@ export class Assignments extends EnginePart {
    */
   interrupted(ticketId: string, assignmentId: string): void {
     const ticket = this.running(ticketId, assignmentId)
-    const running = ticket && runningAssignment(ticket)
+    const running = ticket && this.assignmentOn(ticket, assignmentId)
     if (!ticket || !running) return
     const report = running.report
     const busy = !!running.deliveredAt && !!report && running.deliveredAt >= report.at
@@ -96,7 +98,7 @@ export class Assignments extends EnginePart {
    * @throws UserError for an unknown or ended ticket, an ended assignment, a question combined with a ready result or answer,
    * or a question/answer referencing a non-human or unreached trigger.
    */
-  report(ticketId: string, report: WorkerReport): Ticket {
+  report(ticketId: string, report: WorkerReport, identity?: { subtaskId: string }): Ticket {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) throw new UserError('ticketEnded')
     if (report.question && (report.state === 'ready' || report.answers)) throw new UserError('questionWithResult')
@@ -107,7 +109,9 @@ export class Assignments extends EnginePart {
     }
     if (report.askedBy && !person(report.askedBy, true)) throw new UserError('notAsker')
     if (report.answers && !person(report.answers, false)) throw new UserError('notAnswerable')
-    const assignment = runningAssignment(ticket) ?? latestAssignment(ticket)
+    // A worker Session names the item it works on: with two items running at once, "the running assignment" is whichever
+    // was created first, so a report that arrived from the second one would be recorded against the first.
+    const assignment = identity ? this.subtaskAssignment(ticket, identity.subtaskId) : runningAssignment(ticket) ?? latestAssignment(ticket)
     if (!assignment) throw new UserError('unknownAssignment')
     if (assignment.state === 'ended') throw new UserError('assignmentEnded')
     const at = this.now()
@@ -138,9 +142,20 @@ export class Assignments extends EnginePart {
     if (outcome) this.tickets.end(ticketId, 'executor', outcome, at)
     return this.require(ticketId)
   }
+  /** The assignment `assignmentId` of this ticket, while it runs. */
+  private assignmentOn(ticket: Ticket, assignmentId: string): Assignment | undefined {
+    return ticket.assignments.find(item => item.id === assignmentId && item.state === 'running')
+  }
+  /** The assignment of `subtaskId` in the plan that is running it. A report from anywhere else is refused, not guessed. */
+  private subtaskAssignment(ticket: Ticket, subtaskId: string): Assignment {
+    const assignment = ticket.assignments.find(entry => entry.subtask?.subtaskId === subtaskId && entry.state === 'running')
+    if (assignment) return assignment
+    // Refused rather than routed to the wrong item: a silently misrouted report is worse than a failed one.
+    throw new UserError('unknownAssignment')
+  }
   /** The ticket, while it is open and `assignmentId` runs it. */
   private running(ticketId: string, assignmentId: string): Ticket | undefined {
     const ticket = this.require(ticketId)
-    return liveTicket(ticket) && runningAssignment(ticket)?.id === assignmentId ? ticket : undefined
+    return liveTicket(ticket) && this.assignmentOn(ticket, assignmentId) ? ticket : undefined
   }
 }

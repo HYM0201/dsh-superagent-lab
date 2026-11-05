@@ -240,7 +240,7 @@ export class Engine {
    * @throws UserError for an unknown or ended ticket, an ended assignment, a question that comes with a ready result or an
    * answer, or a question or answer that names a message that is not a person's or did not reach the ticket.
    */
-  report(ticketId: string, report: WorkerReport): Ticket { return this.repo.atomic(() => this.assignments.report(ticketId, report)) }
+  report(ticketId: string, report: WorkerReport, identity?: { subtaskId: string }): Ticket { return this.repo.atomic(() => this.assignments.report(ticketId, report, identity)) }
   /**
    * Records the plan a host produced for this Ticket and starts every item whose dependencies are already done.
    *

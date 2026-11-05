@@ -20,8 +20,11 @@ export interface ExecutorToolsHost {
   sendReplies(): Promise<void>
 }
 
-export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
+export function executorTools(host: ExecutorToolsHost, ticket: Ticket, sessionId?: string): Tool[] {
   const ticketId = ticket.id
+  // The Session a tool call arrives from is the only thing that says which item of a plan is reporting: two items run at
+  // once, so the ticket alone cannot tell them apart.
+  const subtask = sessionId ? /^worker-task-([0-9a-f]+)-(.+)$/.exec(sessionId)?.[2] : undefined
   return [
     readTool('Read one page of a resource of this ticket that the resource parameter lists. Follow next_offset, and next_resource where a page names one.',
       true, (resource, offset, limit, signal) => readResource(host.resources, resource, offset, limit, ticketId, signal)),
@@ -93,7 +96,7 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
           const report = { state: args.state, summary: args.summary, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
             ...(args.question_for_trigger_id ? { askedBy: args.question_for_trigger_id } : {}),
             ...(args.reply_to_trigger_id ? { answers: args.reply_to_trigger_id } : {}) }
-          const updated = host.engine.report(ticketId, report)
+          const updated = host.engine.report(ticketId, report, subtask ? { subtaskId: subtask } : undefined)
           const relay = reportRelay(updated, report)
           if (relay) host.sessions.relay(relay.id, relay.text)
           const notification = relay ? 'orchestrator' : 'internal_only'
