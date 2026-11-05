@@ -23,6 +23,10 @@ import { resultRelay } from '../app/notices.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
+/** The items of a ticket that are running now: each reads a message a person sent while the plan is under way. */
+export const runningItems = (ticket: Ticket): Assignment[] =>
+  ticket.assignments.filter(item => item.state === 'running')
+
 /** Every Session a ticket's items run in, oldest item first: one per Assignment, and a plan's items have one each. */
 export const sessionsOf = (ticket: Ticket): string[] =>
   [...new Set(ticket.assignments.map(item => sessionOf(ticket.id, item)))]
@@ -471,7 +475,6 @@ export class DshExecutor implements Executor {
         const inputId = ticket?.undelivered[0]
         if (!ticket || !assignment || inputId === undefined) return
         // Waking an idle worker reserves a slot (including the extra slot reserved for human follow-ups).
-        const sessionId = sessionOf(ticket.id, assignment)
         if (!woken && !this.running(ticket)) {
           // A person's message wakes its worker ahead of new launches, in the slot kept for it.
           const person = ticket.undelivered.some(id => fromPerson(ticket.inputs.find(item => item.id === id)))
@@ -479,16 +482,22 @@ export class DshExecutor implements Executor {
           woken = true
         }
         const input = ticket.inputs.find(item => item.id === inputId)
+        // Every item a plan runs reads the message: one sentence may concern more than one of them, and a worker that
+        // never saw it cannot act on it. The ticket still records one delivery, which is what the id below names.
+        const targets = runningItems(ticket)
         try {
-          // Recreate the worker session if it was externally deleted.
-          if (!this.host.context.agents.get(sessionId as SessionId)) {
-            const route = await this.workerModel(ticket)
-            // The Session being rebuilt may pick a different candidate than the launch did — a provider that was down then
-            // can be up now — so what is recorded follows the choice, rather than the name the launch first aimed at.
-            this.recordModel(ticket.id, assignment.id, route)
-            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', route.model)
+          for (const target of targets) {
+            const sessionId = sessionOf(ticket.id, target)
+            // Recreate the worker session if it was externally deleted.
+            if (!this.host.context.agents.get(sessionId as SessionId)) {
+              const route = await this.workerModel(ticket)
+              // The Session being rebuilt may pick a different candidate than the launch did — a provider that was down then
+              // can be up now — so what is recorded follows the choice, rather than the name the launch first aimed at.
+              this.recordModel(ticket.id, target.id, route)
+              await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', route.model)
+            }
+            if (input) await this.deliverInput(ticket, target, input)
           }
-          if (input) await this.deliverInput(ticket, assignment, input)
         } catch (error) {
           if (this.host.closing() || error instanceof Later) throw error
           const current = this.host.store.tickets.get(ticketId)

@@ -75,11 +75,11 @@ The 40 plan tests still pass after fix 2, which is the point the reviewer made: 
 | Stopping a ticket stops every Session its items run in | Fixed | `sessionsOf` + `stopWork` stop each of them under one tracked promise |
 | A ticket counts as running while any of its items still works | Fixed | `running(ticket)` asks each running Assignment's Session |
 | A restart interrupts every running item and re-queues every pending one | Fixed | `resume()` iterates `assignments` instead of the first and the last |
+| A message a person sends while a plan runs reaches every running item | Fixed | `runningItems` + `deliverQueued` delivers it to each of their Sessions |
 
-### Known limitation: one message still reaches one item
+### One message, several items
 
-A person's message on a Thread a plan owns is delivered to one Assignment — the running item the executor picks — not fanned
-out to every running item at once. Fanning out would mean one person's sentence starts several model turns and produces
-several replies, which is a product decision about what a message means to a plan, not a repair of a defect. Until that is
-decided, the honest description is: the message reaches the ticket, one item reads it, and the summary notice is how the
-person learns what ran.
+Fanning out is now the behaviour, and it is a decision with a cost worth writing down: a person's sentence starts one model
+turn per running item and each of them may answer, so the ticket ends with several replies and one summary notice. That is
+what "the plan is working on it" means here; a message that concerns only one item is better sent after the plan settles, or
+with the item named in it.

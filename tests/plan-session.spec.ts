@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { launchFailureBelongs, planSessionId, sessionsOf, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
+import { launchFailureBelongs, planSessionId, runningItems, sessionsOf, sessionOf, ticketOfSession, workerSessionId } from '../src/executor/dsh.ts'
 import type { Assignment, Ticket } from '../src/core/model.ts'
 
 const TICKET = '626db8577c612614238b375b304da7f7'
@@ -61,5 +61,15 @@ describe('the sessions of a ticket', () => {
     expect(sessionsOf(single)).toEqual([workerSessionId(TICKET)])
     const twice = ticketWith(['running', 'ended'])
     expect(sessionsOf(twice)).toEqual([workerSessionId(TICKET)])
+  })
+})
+describe('the items a message reaches while a plan runs', () => {
+  it('names every running item, so one sentence is read by all of them', () => {
+    const ticket = ticketWith(['running', 'running', 'ended'])
+    expect(runningItems(ticket).map(item => item.id)).toEqual(['a1', 'a2'])
+  })
+
+  it('names none once nothing of the plan is running', () => {
+    expect(runningItems(ticketWith(['ended', 'pending']))).toEqual([])
   })
 })
