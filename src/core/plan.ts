@@ -162,19 +162,24 @@ export function settlePlan(plan: PlanRun, at: string): PlanState {
 }
 
 /** The moment this round must have finished by, counting from when it was queued. */
-export const planDeadline = (plan: PlanRun): number => Date.parse(plan.createdAt) + plan.limits.totalTimeoutMs
+/** A timestamp in milliseconds. One that cannot be read is read as "long ago": a broken record expires, it does not live forever. */
+const stamp = (value: string | undefined): number => {
+  const ms = value === undefined ? Number.NaN : Date.parse(value)
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY
+}
+export const planDeadline = (plan: PlanRun): number => stamp(plan.createdAt) + plan.limits.totalTimeoutMs
 
 /** The moment a running sub-task must have finished by, counting from when it started. */
 export function subtaskDeadline(plan: PlanRun, task: Subtask): number | undefined {
   if (!task.startedAt) return undefined
-  return Math.min(Date.parse(task.startedAt) + plan.limits.subtaskTimeoutMs, planDeadline(plan))
+  return Math.min(stamp(task.startedAt) + plan.limits.subtaskTimeoutMs, planDeadline(plan))
 }
 
 /** Whether the round as a whole has run out of time. */
-export const planExpired = (plan: PlanRun, now: string): boolean => Date.parse(now) > planDeadline(plan)
+export const planExpired = (plan: PlanRun, now: string): boolean => stamp(now) > planDeadline(plan)
 
 /** Whether a running sub-task has run out of time. */
 export function subtaskExpired(plan: PlanRun, task: Subtask, now: string): boolean {
   const deadline = subtaskDeadline(plan, task)
-  return deadline !== undefined && Date.parse(now) > deadline
+  return deadline !== undefined && stamp(now) > deadline
 }

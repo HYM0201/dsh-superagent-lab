@@ -217,3 +217,20 @@ describe('the settings a plan runs under', () => {
     expect(ExecutorConfigSchema.parse(old).plan.enabled).toBe(false)
   })
 })
+describe('a plan whose clock cannot be read', () => {
+  const broken = () => ({
+    id: 'plan-1',
+    state: 'running' as const,
+    limits: { maxSubtasks: 6, subtaskTimeoutMs: 60_000, totalTimeoutMs: 60_000 },
+    subtasks: planFrom({ subtasks: [{ id: 'a', title: 'A', task_kind: 'writer', depends_on: [], artifacts: [] }] } as never, { maxSubtasks: 6 }),
+    createdAt: 'not-a-date',
+    updatedAt: 'not-a-date',
+  })
+
+  it('treats an unreadable timestamp as already expired, instead of never timing out', () => {
+    const plan = broken()
+    expect(planExpired(plan, '2026-11-05T00:00:00.000Z')).toBe(true)
+    const task = { ...plan.subtasks[0]!, state: 'running' as const, startedAt: 'also not a date' }
+    expect(subtaskExpired(plan, task, '2026-11-05T00:00:00.000Z')).toBe(true)
+  })
+})

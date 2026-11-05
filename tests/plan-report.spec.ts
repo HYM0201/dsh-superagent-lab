@@ -97,6 +97,15 @@ describe('a report from an item of a plan', () => {
     expect(settled.result?.summary).toBe('第一项写完了')
   })
 
+  it('stops the plan with the ticket, instead of leaving its items running', () => {
+    const h = harness()
+    h.engine.stopTicket(h.ticketId, 'a person stopped it')
+    const plan = h.repo.tickets.get(h.ticketId)!.plans![0]!
+    expect(plan.state).toBe('stopped')
+    expect(plan.subtasks.map(item => item.state)).toEqual(['failed', 'failed'])
+    expect(plan.subtasks[0]!.reason).toBe('a person stopped it')
+  })
+
   it('leaves the single-worker path unchanged', () => {
     const repo = new MemoryRepositories()
     const requests: Candidate[] = []

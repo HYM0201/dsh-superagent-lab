@@ -55,3 +55,14 @@ directly, so neither blocker 1 nor 2 was ever exercised through `engine.report`;
 was still `running` without asserting its Assignment was still usable — which is exactly what blocker 2 broke.
 
 The 40 plan tests still pass after fix 2, which is the point the reviewer made: they do not cover the routes that failed.
+
+## Fixed after the review (2026-11-05, second round)
+
+| # | Fix | Test |
+|---|---|---|
+| 1 | A report is routed by the Session that sent it, not by "the running assignment"; the same lookup now backs delivered/turnEnded/deliveryFailed/interrupted | `tests/plan-report.spec.ts` (4) |
+| 2 | Any item's launch failure is recorded on that item, not only the last one's | full suite (dedicated test still owed) |
+| 3 | Session addressing per item (phantom worker session, stop, resume) | not done yet |
+| 4 | Stopping a Ticket now stops its plan: running items fail, waiting items are skipped | `tests/plan-report.spec.ts` ("stops the plan with the ticket") |
+| 5 | An unreadable timestamp counts as expired instead of never timing out | `tests/plan.spec.ts` ("treats an unreadable timestamp as already expired") |
+| 6 | `tests/plan-run.spec.ts` reports through `engine.report`, so a misrouted report is visible | that file; reverting the routing turns it red |

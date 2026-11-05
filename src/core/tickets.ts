@@ -721,6 +721,17 @@ export class Tickets extends EnginePart {
     delete ticket.attention; delete ticket.delivery; delete ticket.approval
     // The Assignments the end stops end with it; the ticket's end says why.
     for (const assignment of stopping) { assignment.state = 'ended'; assignment.endedAt = at }
+    // A running plan stops with the Ticket: its items are nobody's work any more, and leaving them "running" would describe
+    // a round that no longer exists. The ending notice is the Ticket's own, so nothing is sent from here.
+    for (const plan of ticket.plans ?? []) {
+      if (plan.state !== 'running' && plan.state !== 'planning') continue
+      plan.state = 'stopped'; plan.updatedAt = at
+      for (const task of plan.subtasks) {
+        if (task.state !== 'running' && task.state !== 'waiting') continue
+        task.state = task.state === 'running' ? 'failed' : 'skipped'
+        task.endedAt = at; task.reason = reason ?? 'the ticket ended'
+      }
+    }
     this.repo.tickets.save(ticket)
     this.letGo(ticketId, waiting, left)
     this.retireSubscriptions(ticket)
