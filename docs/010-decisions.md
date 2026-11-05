@@ -40,3 +40,17 @@ in the store can disagree with the model provider's bill and would then be trust
 The numbers do exist in the Session log — an `assistant/message` event carries `usage: {inputTokens, outputTokens,
 totalTokens, cacheReadTokens}`. Where the view can read the worker Session that ran an assignment, it sums those and says
 so; where the log is gone, it says tokens were not recorded instead of printing a zero.
+
+## 4. A finished Ticket's result waits for the person's next message, on purpose
+
+The reply is written into the bound Session with `{ inject }`, which appends to the conversation without starting a turn.
+A Session that is idle therefore shows the result only when the person next speaks in it; the observed delay on this
+machine reached twenty minutes.
+
+The alternative is `queue` (`agent.followup`), which wakes the Session and costs one model call per Ticket. Judged on
+2026-11-05: not worth it. The Ticket has already run and its product is on disk and in the outbox; the person can also
+read the panel. Paying a model call per Ticket to move a line of text from a queue into a transcript is the wrong trade,
+and it is the same call that made the "three 已转交" problem possible (`docs/pitfalls.md` §47).
+
+If it ever becomes a real complaint, the shape of the fix is known: wake once per Ticket, on `reply` only, and never on
+`acknowledgement` or `notice`.
