@@ -638,7 +638,7 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 **反例的边界**：`queue` 会真的起一轮，所以只给「人正等着的结果」用。回执（acknowledgement）不该发，提示（notice）只在需要人做事时才发——一条请求三次「已转交」是另一个坑（§47）。
 
 
-## 50. 兜底判不了「显式请求」，因为它复用了会话那条路
+## 51. 兜底判不了「显式请求」，因为它复用了会话那条路
 
 判定卡投进会话没人读时，兜底（`src/app/assessment.ts` 的 `fallback`）会在 45 秒后用一次直判模型调用替它决定。这条路上有一个自己给自己下的绊子：`fallback` 原本调用 `decide(triggerId, result)`，而 `decide` 是主会话的工具实现，它经 `evalFor` 检查候选，遇到 `candidate.strength === 'explicit'` 就抛 `EXPLICIT`（"这是显式请求，应该用 orchestrator_route 路由，不是拿来判定的"）。
 
@@ -655,7 +655,7 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 
 判断方式：给兜底写测试时，只用一个 `inferred` 候选是不够的——那恰好是 `decide` 放行的形状。必须再加一条 `strength: 'explicit'` 的用例，否则这条路坏了整夜都不会红。
 
-## 51 判定要等多久：22.5 秒、115 秒，和我一次读错的 5 分钟
+## 52. 判定要等多久：22.5 秒、115 秒，和我一次读错的 5 分钟
 
 同一套兜底，不同请求的实测延迟差两个量级：
 
@@ -670,7 +670,7 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 改法：判定预算写成 `JUDGE_MS = 240_000`（`src/app/assess-model.ts`），失败写 `judge.log`。它是给「模型很慢」留的余量，不是修一个已被证实的静默超时。
 
 判断方式：判定有没有发生，只认 `decision` 表里那条记录的时间戳，不要用「我看了五分钟没动静」代替它；比较两条请求的快慢之前，先把两条时间戳都取出来。
-## 52. 计划里的一项沉默，就是永久等待：没人会发现，除非时钟发现
+## 53. 计划里的一项沉默，就是永久等待：没人会发现，除非时钟发现
 
 工单拆成计划之后，每一项都有自己的 Assignment 和自己的 worker 会话。沉默从任何一条路径都看不出来：工单是 open 的，
 没有 Eval 在等，也不会有新消息进来。`subtaskDeadline`、`subtaskExpired`、`planExpired` 三个判定函数从一开始就写好了，

@@ -513,7 +513,10 @@ export class DshExecutor implements Executor {
     // Re-check right before session delivery because the ticket may have ended while awaiting `sourceLink`.
     const live = () => {
       const current = this.host.store.tickets.get(ticket.id)
-      if (!current || !liveTicket(current) || runningAssignment(current)?.id !== assignment.id) throw new Error('The ticket ended or another Assignment took it over')
+      // A plan can run several assignments at once; this Input goes to each of them, so this assignment only has to still
+      // be among the running ones. Comparing against runningAssignment (which returns the first) would abandon every item
+      // but the first mid-fanout: the second target would throw here, skipping inputsDelivered and leaving the Input queued.
+      if (!current || !liveTicket(current) || !runningItems(current).some(item => item.id === assignment.id)) throw new Error('The ticket ended or another Assignment took it over')
       // A stop of the worker's background work that started meanwhile ends with a cancel, which would drop the Input.
       if (this.stopping.has(ticket.id)) throw new Later('The worker\'s background work is stopping')
     }
@@ -823,10 +826,14 @@ export class DshExecutor implements Executor {
     const go = () => {
       if (this.host.closing()) return
       const ticket = this.host.store.tickets.get(ticketId)
-      if (!ticket || !liveTicket(ticket) || runningAssignment(ticket)?.id !== assignmentId) { this.resuming.delete(assignmentId); return }
+      // A plan runs several items at once, so the failing one is found by id among the running ones rather than assumed
+      // to be the first (which is all runningAssignment returns).
+      const assignment = ticket && liveTicket(ticket) ? runningItems(ticket).find(item => item.id === assignmentId) : undefined
+      if (!ticket || !assignment) { this.resuming.delete(assignmentId); return }
       // Wait while processing is paused or no wake slot is free.
       if (this.host.paused()) { this.after(SLOT_WAIT_MS, go); return }
-      const sessionId = workerSessionId(ticketId)
+      // A plan's item runs in its own Session; the retry must wake that Session, not the Ticket's single-worker one.
+      const sessionId = sessionOf(ticket.id, assignment)
       const waking = !this.running(ticket)
       try { if (waking) this.slots.reserve(ticketId, 'wake') } catch (failure) {
         if (!(failure instanceof Later)) throw failure

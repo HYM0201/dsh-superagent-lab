@@ -233,3 +233,25 @@ it('decides an explicit request too, because no Session is there to route it', a
     vi.useRealTimers()
   }
 })
+
+it('stop() clears pending fallback timers, so none fires into a closed store', async () => {
+  vi.useFakeTimers()
+  try {
+    const answer = { decision: 'ignore' as const,
+      rule_assessments: [{ rule_id: 'task', matched: false, reason: 'plain chat' },
+        { rule_id: 'maintenance', matched: false, reason: 'plain chat' }],
+      direction: { implementation_requested: false, target_basis: 'undetermined' as const, requires_design_decision: false,
+        evidence: 'plain chat' },
+      title: 'nothing', scope: 'none', reason: 'plain chat' }
+    const judge = vi.fn(async () => AssessmentSchema.parse(answer))
+    const s = setup('inferred', undefined, undefined, judge)
+    s.engine.receive(issue(1))
+    s.engine.evaluateDue()
+    expect(s.engine.candidate('issue-1')).toBeDefined()
+    s.assessor.stop()
+    await vi.advanceTimersByTimeAsync(MasterAssessor.FALLBACK_MS + 1000)
+    expect(judge).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})

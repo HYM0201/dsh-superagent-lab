@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { SettingsSchema, type Settings } from '../src/policy.ts'
 import type { Assignment, Ticket } from '../src/core/index.ts'
 import { DEFAULT_WINDOWS, activityAt, diagnose, diagnoseAll, evidenceAt } from '../src/app/progress-watch.ts'
+import { planSessionId } from '../src/executor/dsh.ts'
 
 const NOW = Date.parse('2026-11-01T12:00:00Z')
 /** An ISO time this many minutes before `NOW`. */
@@ -88,6 +89,16 @@ describe('one diagnosis per Ticket', () => {
     // A host that cannot answer must not be read as "missing".
     const unsure = diagnose(ticket({}, { startedAt: ago(30) }), { tickets: [], settings: running(), now: NOW, slotFree: true, sessionExists: () => undefined })
     expect(unsure.status).not.toBe('session_missing')
+  })
+  it('names a plan item\'s own Session, not the Ticket\'s single-worker one', () => {
+    const plan = ticket({ assignments: [assignment('running', { id: 'a2', subtask: { planId: 'p1', subtaskId: 't2' } })] },
+      { startedAt: ago(30) })
+    const entry = diagnose(plan, { tickets: [], settings: running(), now: NOW, slotFree: true })
+    // base.sessionId (and the session_exists check) must point at the item's Session, not `worker-t1`.
+    expect(entry.sessionId).toBe(planSessionId('t1', 't2'))
+    const missing = diagnose(plan, { tickets: [], settings: running(), now: NOW, slotFree: true, sessionExists: () => false })
+    expect(missing.status).toBe('session_missing')
+    expect(missing.reason).toContain(planSessionId('t1', 't2'))
   })
   it('separates silence from absence of evidence, so a long quiet spell asks for a review before calling it a stall', () => {
     const quiet = ticket({ updatedAt: ago(11) }, { report: { state: 'progress', summary: 'still going', at: ago(11) } })

@@ -367,6 +367,10 @@ export class MasterAssessor implements Assessor {
     if (outcome.kind === 'accept' && outcome.acknowledgement) outcome = { ...outcome, acknowledgement: checkedImText(outcome.acknowledgement) }
     this.host.engine.decide(triggerId, { ...outcome, evalId: candidate.evalId })
   }
-  /** Aborts any in-flight thread context or repository read commands when the runtime stops. */
-  stop(): void { this.controller.abort() }
+  /** Aborts in-flight reads and drops pending fallback deadlines when the runtime stops, so a timer cannot fire into a closed store. */
+  stop(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.timers.clear()
+    this.controller.abort()
+  }
 }

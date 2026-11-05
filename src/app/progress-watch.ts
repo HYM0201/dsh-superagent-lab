@@ -9,7 +9,7 @@
  * retries or stops a Ticket: those change what the domain believes, and the domain's rules are the Router's to apply.
  */
 import type { Ticket } from '../core/index.ts'
-import { workerSessionId } from '../executor/dsh.ts'
+import { sessionOf } from '../executor/dsh.ts'
 import type { Settings } from '../policy.ts'
 
 /** What the monitor concluded about one open Ticket. None of these is a Report state, and none reaches one. */
@@ -133,7 +133,7 @@ export function diagnose(ticket: Ticket, input: WatchInput): ProgressEntry {
   const activity = activityAt(ticket)
   const evidence = evidenceAt(ticket)
   const base = { ticketId: ticket.id, ...assignment ? { assignmentId: assignment.id } : {},
-    ...assignment ? { sessionId: workerSessionId(ticket.id) } : {},
+    ...assignment ? { sessionId: sessionOf(ticket.id, assignment) } : {},
     ...activity !== undefined ? { lastActivityAt: new Date(activity).toISOString() } : {},
     ...evidence !== undefined ? { lastEvidenceAt: new Date(evidence).toISOString() } : {},
     windows: { activityMs: windows.activityMs, evidenceMs: windows.evidenceMs }, checkedAt }
@@ -161,7 +161,7 @@ export function diagnose(ticket: Ticket, input: WatchInput): ProgressEntry {
       : { ...base, status: 'queued', reason: `Queued ${Math.round(waited / 1000)}s waiting for a worker slot` }
   }
   // A Session the host cannot find means the Assignment claims work that no Session holds; a launch may still be making one.
-  const sessionId = workerSessionId(ticket.id)
+  const sessionId = sessionOf(ticket.id, assignment)
   if (input.sessionExists) {
     const exists = input.sessionExists(sessionId)
     if (exists === false) return { ...base, status: 'session_missing', reason: `Assignment ${assignment.id} names Session ${sessionId}, which the host does not hold` }

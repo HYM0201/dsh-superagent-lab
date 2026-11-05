@@ -8,6 +8,10 @@ that a later person cannot re-derive from the code is the one that gets undone b
 A Ticket is one request, one worker, one Session, one ending. Work that needs several steps in an order is written into
 the Ticket's own instructions and carried out by one worker.
 
+In plan mode the same Ticket instead runs several Assignments at once, each in its own Session. That is still one Ticket
+with one ending, not a tree of child Tickets: `accept` remains the only operation that creates a Mandate, and the items
+share the Ticket's scope rather than getting mandates of their own.
+
 A dependency graph — a parent that spawns children, waits for the parallel ones, then runs the ones that depend on them —
 needs four things this design does not have: a child object with its own mandate, a scheduler that holds a child until
 its parents end, a rule for what a parent reports when one child fails, and a way to raise the parent's cap when children

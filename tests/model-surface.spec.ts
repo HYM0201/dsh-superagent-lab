@@ -397,6 +397,11 @@ it.each(['orchestrator', 'worker'] as const)('keeps the %s within its character 
   expect(prompt + tools, `${prompt} characters of prompt and ${tools} of tools`).toBeLessThanOrEqual(BUDGET[role])
 })
 
+it('tells a worker to start subagents inside the Ticket\'s own directory', () => {
+  const worker = surfaces.find(surface => surface.where === 'worker prompt runtime/worker')!.text
+  expect(worker).toMatch(/subagent.*cwd.*DSH_SUPERAGENT_DIR/)
+})
+
 it('keeps the routing rules in dispatch, which says the main Session may accept the rest of a stop message as new work', () => {
   const route = toolsOf('orchestrator').get('orchestrator_route')!.description
   const dispatch = surfaces.find(surface => surface.where === 'orchestrator prompt runtime/dispatch')!.text
