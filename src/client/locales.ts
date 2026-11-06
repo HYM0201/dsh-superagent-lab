@@ -131,6 +131,7 @@ const TEXT = {
   sourceErrorHint: ['来源会在每次轮询时自动重试。持续出现时检查网络和该来源的登录状态。', 'The Source retries on every poll. If this persists, check the network and the Source\'s sign-in.'],
   details: ['详情 ›', 'Details ›'],
   lastDay: ['过去 24 小时', 'Last 24 hours'],
+  overviewEmpty: ['过去 24 小时还没有触发到达。打开一个来源，新消息才会进来。', 'No Trigger has arrived in the last 24 hours. Turn on a Source so messages can come in'],
   flowReceivedLabel: ['到达', 'Arrived'],
   flowFilteredLabel: ['被过滤', 'Filtered'],
   flowDroppedLabel: ['放弃发送', 'Not sent'],

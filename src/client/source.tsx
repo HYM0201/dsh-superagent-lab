@@ -144,7 +144,7 @@ export function SourceStatus() {
   const { data, error } = usePoll(() => call('GET sources'), [])
   // Global deployment setup problems halt all Sources and show at the top; Source-specific setup problems show on that Source's row.
   const elsewhere = setup?.problem?.place === 'deployment' ? setup.problem : undefined
-  return <div className="dt-form">
+  return <div className="dt-form dt-page-body">
     <StatusHead hint={t('sourceStatusIntro')} settings="source" />
     {elsewhere && <p className="dt-error">
       <SetupMessage problem={elsewhere} lead /> <button type="button" className="dt-textlink"

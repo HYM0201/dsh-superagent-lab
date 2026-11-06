@@ -10,7 +10,9 @@ it('leads the overview with the pending Tickets, then problems, the last day and
   await mount()
   expect(tab(zh['tab.overview']).getAttribute('aria-selected')).toBe('true')
   expect(all('[role="tab"]').map(tab => tab.textContent)).toEqual(['概览', '来源', '触发', '评估', '执行', '设置'])
-  expect(all('.dt-section-title').map(title => title.textContent)).toEqual(['待处理工单2', '系统问题2', '过去 24 小时详情 ›', '执行器详情 ›'])
+  // The two cards sit side by side above the funnel, so their titles are the tile heads and the rest stay Section titles.
+  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual(['待处理工单2', '执行器详情 ›'])
+  expect(all('.dt-section-title').map(title => title.textContent)).toEqual(['系统问题2', '过去 24 小时详情 ›'])
   expect(all('.dt-cards .dt-ticket-stage').map(item => item.textContent)).toEqual(['待回答', '待处理失败'])
   expect(all('.dt-cards .dt-att-what').map(item => item.textContent)).toEqual(['飞书 来源异常', '评估未完成：这个文案好奇怪'])
   // Actions sit below the title and Threads, apart from the stage, each with its icon.
@@ -18,11 +20,13 @@ it('leads the overview with the pending Tickets, then problems, the last day and
     && [...row.querySelectorAll('.dt-ticket-actions button, .dt-ticket-actions a')].every(action => action.querySelector('svg')))).toBe(true)
   expect(text()).toContain('来源会在每次轮询时自动重试')
   expect(text()).toContain('需要确认按钮颜色')
-  expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(['到达12', '被过滤2', '已评估5', '接单或续做1', '执行中2 / 3', '排队0', '等待新触发1'])
+  // The Executor card comes first on the board, so its counts read before the funnel's; the numbers themselves are unchanged.
+  expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(['执行中2 / 3', '排队0', '等待新触发1',
+    '到达12', '被过滤2', '已评估5', '接单或续做1'])
   expect(all('.dt-chip').map(chip => chip.textContent)[0]).toBe('GitHub#42CI 失败1')
   expect(document.querySelector('.dt-chip-problem')?.textContent).toBe('CI 失败1')
   expect(document.querySelector<HTMLAnchorElement>('a.dt-chip-link')?.href).toBe('https://github.com/acme/widgets/pull/42')
-  await click(all('.dt-more-link').at(-1)!)
+  await click(all('.dt-tile-head .dt-more-link').at(-1)!)
   expect(tab(zh['tab.execution']).getAttribute('aria-selected')).toBe('true')
 })
 
@@ -125,11 +129,11 @@ it('words a refused retry in the interface language by its code', async () => {
 
 it('shows the overview in English', async () => {
   await mount(en)
-  expect(all('.dt-section-title').map(title => title.textContent)).toEqual([`${en.pendingTickets}2`, `${en.problems}2`,
-    `${en.lastDay}${en.details}`, `${en['term.executor']}${en.details}`])
+  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual([`${en.pendingTickets}2`, `${en['term.executor']}${en.details}`])
+  expect(all('.dt-section-title').map(title => title.textContent)).toEqual([`${en.problems}2`, `${en.lastDay}${en.details}`])
   expect(all('.dt-cards .dt-ticket-stage').map(item => item.textContent)).toEqual([en['stage.answer'], en['stage.failed']])
-  expect(all('.dt-stat-label').map(label => label.textContent)).toEqual([en.flowReceivedLabel, en.flowFilteredLabel, en.flowJudgedLabel,
-    en.flowAcceptedLabel, en.executingLabel, en.queuedLabel, en.idleLabel])
+  expect(all('.dt-stat-label').map(label => label.textContent)).toEqual([en.executingLabel, en.queuedLabel, en.idleLabel,
+    en.flowReceivedLabel, en.flowFilteredLabel, en.flowJudgedLabel, en.flowAcceptedLabel])
 })
 
 it('lists the unavailable Evals one by one, without the health entry that counts them as a failure of dsh-superagent', async () => {
@@ -156,4 +160,76 @@ it('says when no Source is on, an Eval is past its deadline or a message keeps f
   await click(tab(zh['tab.overview']))
   await click('评估超时未决定：#9 迟迟未决')
   expect(server.requests.some(request => request.path.startsWith('threads/github:9'))).toBe(true)
+})
+
+// What the board draws is computed, not read: the two helpers are tested directly so a shape can be pinned down without
+// a whole page around it.
+it('fills one slot per worker, running first, then queued, and leaves the rest as empty shells', async () => {
+  const { overviewSlots } = await import('../src/client/overview.tsx')
+  expect(overviewSlots({ running: 2, queued: 1, maxWorkers: 3 })).toEqual(['running', 'running', 'queued'])
+  expect(overviewSlots({ running: 0, queued: 0, maxWorkers: 3 })).toEqual(['empty', 'empty', 'empty'])
+  // A deployment that never set a limit still gets one slot, not none: an empty strip would say the Executor is missing.
+  expect(overviewSlots({ maxWorkers: 0 })).toEqual(['empty'])
+  expect(overviewSlots({})).toEqual(['empty'])
+  // More work than slots fills every slot and stops there.
+  expect(overviewSlots({ running: 9, queued: 9, maxWorkers: 3 })).toEqual(['running', 'running', 'running'])
+  expect(overviewSlots({ maxWorkers: 16 })).toHaveLength(16)
+})
+
+it('measures each funnel stage against the largest fixed one, and keeps a zero stage visible', async () => {
+  const { overviewRatios } = await import('../src/client/overview.tsx')
+  const flow = overviewRatios({ received: 12, filtered: 2, judged: 5, accepted: 1, dropped: 0 })
+  expect(flow.ratios).toEqual({ received: 100, filtered: 17, judged: 42, accepted: 8, dropped: 0 })
+  expect(flow.empty).toBe(false)
+  // Nothing arrived: the funnel is empty rather than a row of full bars, and no stage divides by zero.
+  const none = overviewRatios({ received: 0, filtered: 0, judged: 0, accepted: 0, dropped: 0 })
+  expect(none.empty).toBe(true)
+  expect(none.ratios).toEqual({ received: 0, filtered: 0, judged: 0, accepted: 0, dropped: 0 })
+})
+
+it('reads a partial Overview answer as zeros instead of NaN', async () => {
+  // `tests/client.spec.tsx` serves an overview without `received` or `dropped`; a bare divide would put `NaN%` on screen.
+  const { overviewRatios } = await import('../src/client/overview.tsx')
+  const flow = overviewRatios({})
+  expect(flow.empty).toBe(true)
+  expect(Object.values(flow.ratios).every(value => Number.isFinite(value))).toBe(true)
+  // A field that arrives as a number but not a finite one - NaN from a bad sum upstream - must read as zero too, or the
+  // bar's width becomes `NaN%` and the whole row disappears.
+  const broken = overviewRatios({ received: Number.NaN, judged: 4, accepted: 1 })
+  expect(broken.received).toBe(0)
+  expect(Object.values(broken.ratios).every(value => Number.isFinite(value))).toBe(true)
+  // Counts are never negative, and a bar sized from one would be a negative width, which CSS drops: the stage would go
+  // invisible rather than empty.
+  const negative = overviewRatios({ received: -3, judged: 2 })
+  expect(negative.received).toBe(0)
+  expect(Object.values(negative.ratios).every(value => value >= 0 && Number.isFinite(value))).toBe(true)
+})
+
+it('draws the slot strip from the Executor counts, with the running slots filled and the rest hollow', async () => {
+  await remount()
+  const slots = all('.dt-slot')
+  // The fixture's Executor reports 2 running of 3 workers, so the strip is three wide with two filled.
+  expect(slots).toHaveLength(3)
+  expect(all('.dt-slot[data-state=\'running\']')).toHaveLength(2)
+  // The empty one carries no state at all, which is what draws it hollow.
+  expect(all('.dt-slot[data-state]')).toHaveLength(2)
+  expect(document.querySelector('.dt-slots')?.getAttribute('aria-hidden')).toBe('true')
+})
+
+it('sizes the funnel bars from the counts, so the numbers falling away is visible', async () => {
+  await remount()
+  expect(all('.dt-funnel-row').map(row => row.getAttribute('data-stage'))).toEqual(['received', 'filtered', 'judged', 'accepted'])
+  expect(all('.dt-funnel-fill').map(fill => (fill as HTMLElement).style.width)).toEqual(['100%', '17%', '42%', '8%'])
+})
+
+it('offers the Sources page when nothing waits for a person, and when nothing has arrived', async () => {
+  // Nothing pending and nothing arrived: both cards say so and both link to where a Source is turned on.
+  server.person = []
+  await remount()
+  const pending = document.querySelector('.dt-tile:first-child .dt-empty')
+  expect(pending?.textContent).toContain(zh.needsYouNone)
+  // The empty card is not a dead end: it carries the same way in that the funnel's empty state does.
+  expect([...(pending?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([zh.actionOpenSources])
+  await click(zh.actionOpenSources)
+  expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['settingsGroup.source'])
 })

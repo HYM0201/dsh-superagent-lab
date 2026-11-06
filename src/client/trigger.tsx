@@ -13,7 +13,7 @@ export function TriggerStatus({ filter }: { filter: ThreadFilter }) {
   const { data, error } = usePoll(() => call('GET threads', { query: { filter, limit } }), [filter, limit])
   const go = (next: ThreadFilter) => { setLimit(20); navigate({ page: 'trigger', query: next !== 'subscribed' ? { filter: next } : {} },
     true) }
-  return <>
+  return <div className="dt-page-body">
     <StatusHead hint={t('triggerIntro')} />
     <div className="dt-filters">
       {THREAD_FILTERS.map(value => <Pill key={value} active={filter === value}
@@ -23,5 +23,5 @@ export function TriggerStatus({ filter }: { filter: ThreadFilter }) {
     {data && (data.items.length ? <ul className="dt-list">{data.items.map(thread => <ThreadLine key={thread.key} thread={thread} />)}</ul>
       : <Hint>{t('threadsNone')}</Hint>)}
     {data?.next_offset != null && <LoadMore onMore={() => setLimit(limit + 20)} />}
-  </>
+  </div>
 }
