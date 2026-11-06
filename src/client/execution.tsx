@@ -77,9 +77,18 @@ export function ExecutionSettings() {
   const { blocks, environment, sources } = useSettings().settings
   // Keep raw user text (such as separators between blocked commands) in the draft and parse only on save.
   const executor = blocks.executor.value
-  const saved = { ...executor, maxWorkers: String(executor.maxWorkers), blockedCommands: executor.blockedCommands.join(' ') }
+  // Numbers are held as text while they are edited, and parsed on save, so a half-typed number does not become NaN.
+  const saved = { ...executor, maxWorkers: String(executor.maxWorkers), blockedCommands: executor.blockedCommands.join(' '),
+    plan: { ...executor.plan, maxSubtasks: String(executor.plan.maxSubtasks),
+      planningTimeoutSeconds: String(executor.plan.planningTimeoutSeconds),
+      subtaskTimeoutSeconds: String(executor.plan.subtaskTimeoutSeconds),
+      totalTimeoutSeconds: String(executor.plan.totalTimeoutSeconds) } }
   const draft = useBlockDraft('executor', saved, blocks.executor.revision,
-    value => ({ ...value, maxWorkers: numberOf(value.maxWorkers), blockedCommands: value.blockedCommands.split(/[\s,]+/).filter(Boolean) }))
+    value => ({ ...value, maxWorkers: numberOf(value.maxWorkers), blockedCommands: value.blockedCommands.split(/[\s,]+/).filter(Boolean),
+      plan: { ...value.plan, maxSubtasks: numberOf(value.plan.maxSubtasks),
+        planningTimeoutSeconds: numberOf(value.plan.planningTimeoutSeconds),
+        subtaskTimeoutSeconds: numberOf(value.plan.subtaskTimeoutSeconds),
+        totalTimeoutSeconds: numberOf(value.plan.totalTimeoutSeconds) } }))
   const value = draft.value
   const edit = (next: Partial<typeof value>) => draft.edit({ ...value, ...next })
   const prepare = useRef<HTMLTextAreaElement>(null)
@@ -110,6 +119,33 @@ export function ExecutionSettings() {
           <Field label={t('maxWorkers')} hint={t('maxWorkersHint')}>
             <Input type="number" min={LIMITS.maxWorkers.min} max={LIMITS.maxWorkers.max} required value={value.maxWorkers}
               onChange={event => edit({ maxWorkers: event.target.value })} />
+          </Field>
+        </div>
+        <div className="dt-form dt-block">
+          <h2 className="dt-block-title">{t('planTitle')}<InfoTip text={t('planHint')} /></h2>
+          {/* Splitting one request into items is an optimisation: a request that cannot be split is still work one
+              worker does, so turning this off never makes a request impossible. */}
+          <SwitchRow label={t('planEnabled')} hint={t('planEnabledHint')} checked={value.plan.enabled}
+            onChange={next => edit({ plan: { ...value.plan, enabled: next } })} />
+          <Field label={t('planMaxSubtasks')} hint={t('planMaxSubtasksHint')}>
+            <Input type="number" min={LIMITS.planSubtasks.min} max={LIMITS.planSubtasks.max} required
+              value={value.plan.maxSubtasks} disabled={!value.plan.enabled}
+              onChange={event => edit({ plan: { ...value.plan, maxSubtasks: event.target.value } })} />
+          </Field>
+          <Field label={t('planPlanningTimeout')} hint={t('planTimeoutHint')}>
+            <Input type="number" min={LIMITS.planTimeoutSeconds.min} max={LIMITS.planTimeoutSeconds.max} required
+              value={value.plan.planningTimeoutSeconds} disabled={!value.plan.enabled}
+              onChange={event => edit({ plan: { ...value.plan, planningTimeoutSeconds: event.target.value } })} />
+          </Field>
+          <Field label={t('planSubtaskTimeout')} hint={t('planTimeoutHint')}>
+            <Input type="number" min={LIMITS.planTimeoutSeconds.min} max={LIMITS.planTimeoutSeconds.max} required
+              value={value.plan.subtaskTimeoutSeconds} disabled={!value.plan.enabled}
+              onChange={event => edit({ plan: { ...value.plan, subtaskTimeoutSeconds: event.target.value } })} />
+          </Field>
+          <Field label={t('planTotalTimeout')} hint={t('planTimeoutHint')}>
+            <Input type="number" min={LIMITS.planTimeoutSeconds.min} max={LIMITS.planTimeoutSeconds.max} required
+              value={value.plan.totalTimeoutSeconds} disabled={!value.plan.enabled}
+              onChange={event => edit({ plan: { ...value.plan, totalTimeoutSeconds: event.target.value } })} />
           </Field>
         </div>
         <div className="dt-form dt-block">

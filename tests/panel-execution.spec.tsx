@@ -292,3 +292,37 @@ it('turns the shared directory on from the Execution settings, and says what it 
   await click(zh.save)
   expect(server.settings.executor).toMatchObject({ shareDirectory: true })
 })
+
+// Splitting a request into items is a setting a person turns on or off; before this it existed in the schema with no
+// page that could reach it, so the only way to change it was the API.
+it('shows the splitting settings, turns them on and off, and saves what a person types', async () => {
+  await mount()
+  await click(zh['tab.execution'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  // Off by default in the schema: the switch says so, and the numbers it governs cannot be edited while it is off.
+  const toggle = () => find(zh.planEnabled)
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  expect(field<HTMLInputElement>(zh.planMaxSubtasks).disabled).toBe(true)
+  await click(toggle())
+  expect(toggle().getAttribute('aria-checked')).toBe('true')
+  expect(field<HTMLInputElement>(zh.planMaxSubtasks).disabled).toBe(false)
+  // A number is held as text while it is edited and parsed on save, so what a person typed is what is stored.
+  await type(field<HTMLInputElement>(zh.planMaxSubtasks), '4')
+  await type(field<HTMLInputElement>(zh.planPlanningTimeout), '120')
+  await click(zh.save)
+  expect(server.settings).toMatchObject({ executor: { plan: { enabled: true, maxSubtasks: 4, planningTimeoutSeconds: 120 } } })
+})
+
+// Turning it off again is what a person does when a plan keeps failing; it must reach the stored setting, not just the switch.
+it('turns splitting back off and keeps the other numbers as they were', async () => {
+  await mount()
+  await click(zh['tab.execution'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  await click(find(zh.planEnabled))
+  await click(zh.save)
+  expect(server.settings).toMatchObject({ executor: { plan: { enabled: true } } })
+  await click(find(zh.planEnabled))
+  await click(zh.save)
+  // Off, and the numbers it governed are still the ones the deployment had rather than reset to defaults.
+  expect(server.settings).toMatchObject({ executor: { plan: { enabled: false, maxSubtasks: 6 } } })
+})
