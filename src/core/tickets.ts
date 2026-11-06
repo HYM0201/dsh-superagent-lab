@@ -151,11 +151,32 @@ export class Tickets extends EnginePart {
     this.pumpPlan(ticket, at)
   }
 
-  /** Ends a Ticket whose plan could not be produced, saying why rather than leaving it waiting for a worker that never starts. */
+  /**
+   * Runs the Ticket as one piece of work when its plan could not be produced.
+   *
+   * A plan is an optimisation, not a precondition: splitting one request into items is meant to let several workers run
+   * at once, and a request that cannot be split is still a request a single worker can do. Ending the Ticket instead loses
+   * work nobody refused — measured, one accepted request disappeared this way when the planning call answered with nothing
+   * twice, leaving a person with an acknowledgement and no result.
+   *
+   * The Assignment the accept created is still pending and has never run, so it is launched as it stands. The reason is kept
+   * in the Ticket's Inputs, where the worker reads it, so it knows the request was meant to be split and why it was not.
+   */
   planFailed(ticketId: string, reason: string, at = this.now()): void {
     const ticket = this.repo.tickets.get(ticketId)
     if (!ticket || !liveTicket(ticket)) return
-    this.end(ticketId, 'executor', 'dropped', at, reason)
+    const pending = latestAssignment(ticket)
+    // Nothing pending means a plan round was asked for after work had already started, so there is no single worker to
+    // fall back to and the reason is all that is left to record.
+    if (!pending || pending.state !== 'pending') {
+      this.end(ticketId, 'executor', 'dropped', at, reason)
+      return
+    }
+    const note: TicketInput = { id: key('input', ticket.id, 'plan-failed', at), kind: 'text', at,
+      text: `The request could not be split into items (${reason}), so it is being done as one piece of work.` }
+    ticket.inputs = [...ticket.inputs, note]
+    this.repo.tickets.save(ticket)
+    this.launch(ticket, pending)
   }
 
   /**

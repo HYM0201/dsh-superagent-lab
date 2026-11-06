@@ -150,15 +150,21 @@ describe('a ticket that is split into a plan', () => {
     expect(h.repo.tickets.get(ticketId)!.plans![0]!.subtasks[0]!.state).toBe('running')
   })
 
-  it('ends the ticket when the plan could not be produced, rather than waiting for a worker that never starts', () => {
+  it('runs the request as one piece of work when the plan could not be produced, rather than dropping it', () => {
+    // A plan is an optimisation: splitting one request into items lets several workers run at once, and a request that
+    // cannot be split is still work a single worker can do. Ending the Ticket here lost a request nobody refused —
+    // measured, an accepted request disappeared this way when the planning call answered with nothing twice.
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
-    const ticketId = h.accept('1', '写三份周报')
+    const ticketId = h.accept('1', '寫三份週報')
     h.engine.planFailed(ticketId, 'the planning call finished without an answer')
     const ticket = h.repo.tickets.get(ticketId)!
-    expect(ticket.ended).toMatchObject({ outcome: 'dropped' })
-    expect(ticket.ended?.reason).toContain('without an answer')
+    expect(ticket.ended).toBeUndefined()
+    // The Assignment the accept created had never run; it is the one now launched.
+    expect(h.starts).toHaveLength(1)
+    // And the worker is told why it is doing the whole request alone.
+    expect(ticket.inputs.filter(input => input.kind === 'text').map(input => input.text).join(' '))
+      .toContain('without an answer')
   })
-
   it('keeps the single worker when the host does not split, and when the executor cannot run one item per session', () => {
     const off = harness()
     off.accept('1', '写三份周报')
@@ -175,7 +181,8 @@ describe('a ticket that is split into a plan', () => {
   it('ignores a plan that arrives after the ticket ended', () => {
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
     const ticketId = h.accept('1', '写三份周报')
-    h.engine.planFailed(ticketId, 'stopped by a person')
+    // Ended by a person, so a plan arriving afterwards has nothing left to start it.
+    h.engine.stopTicket(ticketId, 'a person stopped it')
     h.engine.planReady(ticketId, run([{ id: 'a' }], 'plan-late'))
     expect(h.subtaskStarts).toHaveLength(0)
   })
