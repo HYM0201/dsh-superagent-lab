@@ -32,6 +32,7 @@ import { settingsView } from './views/settings.ts'
 import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
+import { ticketExplain } from './views/explain.ts'
 
 /** A writeback request: which Issue or pull request, and the text to comment. */
 const GithubComment = z.object({ number: z.number().int().positive(), text: z.string().trim().min(1) })
@@ -177,6 +178,13 @@ function ticketPage(runtime: HttpHost, id: string) {
   return { ...detail, environment: runtime.configured() ? runtime.ticketEnvironment(ticket) : [] }
 }
 export type TicketPageView = ReturnType<typeof ticketPage>
+/** One screen for one Ticket: the message, what its Source did with it, what judged it, what ran, and what was written back. */
+function ticketExplainPage(runtime: HttpHost, id: string) {
+  const explain = ticketExplain(views(runtime), id)
+  if (!explain) throw new RouteError(404, 'Ticket not found')
+  return explain
+}
+export type TicketExplainPageView = ReturnType<typeof ticketExplainPage>
 function promptsView(runtime: HttpHost, revision: number | undefined, offset: number) {
   const current = runtime.prompts.current()
   const shown = revision === undefined || revision === current.revision ? current : runtime.prompts.version(revision)
@@ -252,6 +260,7 @@ function routes(runtime: HttpHost): Routes {
       return ticketList(views(runtime), state, offset, limit)
     },
     'GET tickets/:id': ({ params }) => ticketPage(runtime, params.id),
+    'GET tickets/:id/explain': ({ params }) => ticketExplainPage(runtime, params.id),
     'POST tickets/:id/retry': ({ params }) => { const id = ticket(params.id); runtime.engine.retryTicket(id); return { retried: true } },
     'POST tickets/:id/stop': ({ params }) => { const id = ticket(params.id); runtime.engine.stopTicket(id); return { stopped: true } },
     'POST executor/pause': async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, 'panel'),
