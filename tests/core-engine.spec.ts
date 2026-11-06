@@ -1896,3 +1896,25 @@ describe('approval for destructive work', () => {
     expect(h.repo.triggers.disposition('3')?.approved).toEqual([ticketId])
   })
 })
+
+/**
+ * A Ticket that ended did not take the work, so re-asking is not repeating oneself.
+ *
+ * The prompt lists the Tickets a Thread already opened, and an ended Ticket used to stay on that list. Measured, an
+ * accepted request disappeared when its plan failed, and the identical request sent again was then refused as a
+ * duplicate of a Ticket that had ended — the assessor was told the work was already in hand.
+ */
+describe('a re-asked request after the ticket on it ended', () => {
+  it('is not told the ended ticket already took the work, so the assessor sees a fresh request', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
+    expect(h.repo.tickets.get(ticketId)!.ended).toMatchObject({ outcome: 'dropped' })
+    // The same request arrives again on the same Thread.
+    h.engine.receive(trigger('2', { threads: [{ source: 'chat', id: 't1' }] })); h.pump()
+    // The candidate still exists — the Thread is one this deployment has tickets on — but the ended Ticket is not
+    // offered to the assessor as work already in hand.
+    expect(h.engine.candidate('2')?.tickets).toEqual([])
+  })
+
+})

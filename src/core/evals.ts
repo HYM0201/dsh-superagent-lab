@@ -2,7 +2,7 @@
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { liveTicket, threadKey } from './model.ts'
-import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, Strength, Thread, Trigger } from './model.ts'
+import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, Strength, Thread, Ticket, Trigger } from './model.ts'
 import type { AssessmentOutcome, Candidate, Policy } from './ports.ts'
 import { said, type Reason } from './reasons.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
@@ -238,7 +238,21 @@ export class Evals extends EnginePart {
     const evaluation = thread.evaluating!
     const triggers = evaluation.triggerIds.flatMap(id => { const trigger = this.repo.triggers.get(id); return trigger ? [trigger] : [] })
     const { id: evalId, strength, policyVersion } = evaluation
-    return { evalId, thread, triggers, strength, policyVersion, tickets: this.ticketsOnThread(thread) }
+    return { evalId, thread, triggers, strength, policyVersion, tickets: this.candidateTickets(thread) }
+  }
+  /**
+   * The Tickets the prompt may call "already opened", which is only the live ones.
+   *
+   * A Ticket that ended did not take the work: it was dropped, stopped, or closed without the request being done, and a
+   * person re-asking is then not repeating themselves. Listing an ended Ticket told the assessor the request was already
+   * in hand — measured, an accepted request disappeared this way after its plan failed, and the identical request sent
+   * again was refused as a duplicate of a Ticket that had ended.
+   *
+   * Only the prompt is filtered, never `ticketsOnThread`: the gate reads that same list to decide whether a Thread is
+   * one this deployment has tickets on, and an ended Ticket still makes it one.
+   */
+  private candidateTickets(thread: Thread): Ticket[] {
+    return this.ticketsOnThread(thread).filter(liveTicket)
   }
   /**
    * Record that the queued Triggers `ids` of a Thread start no Eval, for `reason`, and take them out of its queue. Its id
