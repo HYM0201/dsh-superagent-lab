@@ -300,7 +300,8 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET state': { answer: stateView },
   'GET overview': { answer: overviewView },
   'GET usage': { answer: () => ({ recorded: { tokens: false, note: 'no token counts' },
-    totals: { tickets: 0, assignments: 0, timeMs: 0, completed: 0, failed: 0 }, providers: [], kinds: [], recent: [] }) },
+    totals: { tickets: 0, assignments: 0, timeMs: 0, completed: 0, failed: 0 }, providers: [], kinds: [], recent: [],
+    tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }) },
   'GET search': { query: ['q'], answer: async ({ query }) => {
     const q = query.q ?? ''
     await server.searching?.(q)
@@ -335,6 +336,12 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET tickets': { query: ['state', 'offset', 'limit'], answer: ({ query }) => page(server.tickets[query.state === 'ended' ? 'ended'
     : 'open']) },
   'GET tickets/:id': { answer: ({ params }) => server.ticketDetails[params.id] ?? refuse(404, 'Ticket not found') },
+  // One screen for one Ticket: the layers a person reads to see why it happened. Served here with the same id the detail
+  // uses, so a panel page that opens it fails for a missing Ticket and not for a missing route.
+  'GET tickets/:id/explain': { answer: ({ params }) => server.ticketDetails[params.id]
+    ? { ticket: { id: params.id, title: ticketSummary().title, outcome: 'open', createdAt: '2026-09-22T00:00:00Z' },
+      assignments: [{ id: 'a1', state: 'ended', createdAt: '2026-09-22T00:01:00Z' }], messages: [], measured: false }
+    : refuse(404, 'Ticket not found') },
   'POST tickets/:id/retry': { answer: ({ params }) => {
     const ticket = ticketOf(params.id)
     if (!ticket) return refuse(404, 'Ticket not found')
