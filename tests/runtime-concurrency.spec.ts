@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { latestAssignment, waitsForPerson, type Ticket, type Trigger } from '../src/core/index.ts'
 import { Later } from '../src/app/effects.ts'
 import { reportRelay } from '../src/app/notices.ts'
-import { WorkerSlots, inputMessage, mandateInstructions, ticketExecution, transient, triggerMessage } from '../src/executor/dsh.ts'
+import { WorkerSlots, inputMessage, mandateInstructions, planSessionId, ticketExecution, transient, triggerMessage } from '../src/executor/dsh.ts'
 import { SettingsSchema } from '../src/policy.ts'
 import { Commands } from '../src/infra/commands.ts'
 import { isPrepareArgv } from './fixtures/host.ts'
@@ -229,6 +229,53 @@ it('fails a ticket when its turn ends reporting an error, rather than waiting ou
   h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
   await vi.waitFor(() => expect(latestAssignment(ticket())?.report)
     .toMatchObject({ state: 'failed', summary: expect.stringContaining('The request was refused') }))
+})
+it('records what a turn spent even when the turn ends reporting an error', async () => {
+  // A refused turn spent tokens like any other, and the launch's baseline is gone once the worker stops, so the
+  // difference has to be written before the failure ends the Assignment: an unrecorded turn is a cost nobody sees.
+  let totals = { uncachedInputTokens: 100, outputTokens: 10, cacheReadTokens: 300, cacheWriteTokens: 5 }
+  h.ctx.reflect.provide('sessionProjections',
+    { stateOf: (_session: unknown, key: string) => key === 'tokenUsage' ? { totals: { ...totals }, last: null } : undefined })
+  const one = await h.acceptedTicket(feishu('1', '@bot 修一'))
+  await h.runtime.idle()
+  // The launch took its baseline at 415 tokens in total; the refused turn then spends 1 180 more across four buckets.
+  totals = { uncachedInputTokens: 800, outputTokens: 130, cacheReadTokens: 900, cacheWriteTokens: 20 }
+  const agent = h.agents.get(one.sessionId)!
+  const ticket = () => h.runtime.store.tickets.get(one.ticket.id)!
+  h.ctx.emit('session/event', { id: agent.id } as never, turnEnded(92, { kind: 'error', error: { message: 'The request was refused', code: 'REFUSED' } }))
+  agent.status = 'idle'
+  h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  await vi.waitFor(() => expect(latestAssignment(ticket())?.report).toMatchObject({ state: 'failed' }))
+  expect(latestAssignment(ticket())!.tokens).toEqual({ uncachedInput: 700, output: 120, cacheRead: 600, cacheWrite: 15 })
+})
+it('attributes a turn-error failure to the item whose Session reported it, in a split Ticket', async () => {
+  // Two items of a plan run at once, each in its own Session. `runningAssignment` names the first one created, so a
+  // failure reported for the second item would be recorded against the first, which is still working: the person would be
+  // told the wrong piece of work failed, and the failing one would keep its slot.
+  const id = 'abcdef0123456789abcdef0123456789'
+  const at = '2026-11-05T00:00:00.000Z'
+  const split: Ticket = {
+    id, title: 'two items', decisionId: 'd-split',
+    mandate: { strength: 'explicit', policyVersion: 'v1', basis: { via: 'listed', sender: 'local-user' },
+      actor: { source: 'dsh', id: 'local-user' }, scope: 'small' },
+    origin: { triggerId: 'tr-split', triggerIds: ['tr-split'] },
+    channels: [],
+    assignments: [
+      { id: 'a1', state: 'running', createdAt: at, subtask: { planId: 'p1', subtaskId: 't1' } },
+      { id: 'a2', state: 'running', createdAt: at, subtask: { planId: 'p1', subtaskId: 't2' } },
+    ],
+    inputs: [], undelivered: [], createdAt: at, updatedAt: at,
+  }
+  h.runtime.store.tickets.save(split)
+  const second = planSessionId(id, 't2')
+  await h.controller.create({ sessionId: second })
+  const agent = h.agents.get(second)!
+  h.ctx.emit('session/event', { id: second } as never, turnEnded(93, { kind: 'error', error: { message: 'The request was refused', code: 'REFUSED' } }))
+  agent.status = 'idle'
+  h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  const item = (assignment: string) => () => h.runtime.store.tickets.get(id)!.assignments.find(entry => entry.id === assignment)!
+  await vi.waitFor(() => expect(item('a2')().report).toMatchObject({ state: 'failed', summary: expect.stringContaining('The request was refused') }))
+  expect(item('a1')().report).toBeUndefined()
 })
 it('treats a turn that ended out of quota as a passing failure, telling the worker instead of failing at once', async () => {
   const one = await h.acceptedTicket(feishu('1', '@bot 修一'))

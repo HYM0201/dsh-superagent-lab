@@ -36,6 +36,16 @@ export const sessionsOf = (ticket: Ticket): string[] =>
 export const launchFailureBelongs = (ticket: Ticket, assignmentId: string): boolean =>
   !!ticket.assignments.find(item => item.id === assignmentId && item.state !== 'ended')
 
+/**
+ * The running Assignment a Session runs, which is not always the first running one.
+ *
+ * A plan gives each item its own Session, so identifying the item by `runningAssignment` names the item created first
+ * whoever actually reported: a failure or a report from the second item would be recorded against the first. Only a
+ * running Assignment is a candidate: a Ticket whose worker Session outlived an earlier Assignment keeps that Assignment
+ * on its list under the same Session name, and it must not be the one a live turn is read as.
+ */
+export const assignmentOfSession = (ticket: Ticket, sessionId: string): Assignment | undefined =>
+  ticket.assignments.find(item => item.state === 'running' && sessionOf(ticket.id, item) === sessionId)
 
 const now = (): string => new Date().toISOString()
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
@@ -684,12 +694,12 @@ export class DshExecutor implements Executor {
    * `tries` is how many retries the failure already spent. It is appended rather than merged into the error text,
    * because the provider's own words are the useful part and a person needs the count beside them, not folded in.
    */
-  private failed(ticketId: string, summary: string, tries = 0): void {
+  private failed(ticketId: string, summary: string, tries = 0, identity?: { subtaskId: string }): void {
     // The count goes after the provider's own words so both survive: a person needs "Insufficient Balance" to know what
     // happened and the count to know whether it is worth pressing retry.
     const text = tries > 0 ? `${summary} (after ${tries} ${tries === 1 ? 'retry' : 'retries'})` : summary
     this.host.store.atomic(() => {
-      const updated = this.host.engine.report(ticketId, { state: 'failed', summary: text })
+      const updated = this.host.engine.report(ticketId, { state: 'failed', summary: text }, identity)
       this.relay(resultRelay(updated, 'failed', text))
     })
   }
@@ -813,7 +823,9 @@ export class DshExecutor implements Executor {
       // The turn a stop of the worker's subagents woke and cancelled is no turn of the worker's.
       if (status !== 'idle' || cancelled.delete(agent) || this.host.closing()) return
       const ticket = this.ticketOf(agent)
-      const assignment = ticket && runningAssignment(ticket)
+      // Whichever item this Session runs, not the first running one: a plan runs one item per Session, so a turn ending
+      // in the second item's Session must be read as that item's, or its refusal is looked up under the wrong name.
+      const assignment = ticket && (assignmentOfSession(ticket, agent.id) ?? runningAssignment(ticket))
       if (ticket && assignment && liveTicket(ticket)) void this.background(this.workerIdle(ticket, assignment, agent))
     }))
     // A person's message typed into a worker's Session, which the ticket does not record.
@@ -845,10 +857,14 @@ export class DshExecutor implements Executor {
     }))
     this.disposers.push(ctx.on('agent/error', ({ agent, error }) => {
       const ticket = this.ticketOf(agent)
-      const assignment = ticket && runningAssignment(ticket)
+      // The Session that errored names its own item, for the same reason a turn ending in one does.
+      const assignment = ticket && (assignmentOfSession(ticket, agent.id) ?? runningAssignment(ticket))
       if (!ticket || !assignment || !liveTicket(ticket) || this.host.closing()) return
       if (this.retries(assignment.id, error)) { this.resumeAfter(ticket.id, assignment.id, error); return }
-      void this.background(Promise.resolve().then(() => { this.failed(ticket.id, String(error), this.attempts.get(assignment.id) ?? 0) }))
+      void this.background(Promise.resolve().then(() => {
+        this.failed(ticket.id, String(error), this.attempts.get(assignment.id) ?? 0,
+          assignment.subtask ? { subtaskId: assignment.subtask.subtaskId } : undefined)
+      }))
     }))
   }
   /** Unsubscribes from host agent events and clears any pending transient-retry timers. */
@@ -969,7 +985,15 @@ export class DshExecutor implements Executor {
     if (refusal !== undefined) {
       this.turnErrors.delete(endedIn)
       if (this.retries(idle.id, refusal)) { this.resumeAfter(ticket.id, idle.id, refusal); return }
-      this.failed(ticket.id, String(refusal), this.attempts.get(idle.id) ?? 0)
+      // A refused turn spent what it spent, and this is the last moment its Session's total can be told apart from the
+      // launch's baseline. `stop()` reads the same total, but it runs for an Assignment the domain already ended, and a
+      // failed report does not end one: the Ticket waits for a person, keeping the Session a person may still write to.
+      this.recordTokens(ticket.id, idle.id, agent)
+      this.baselines.delete(idle.id)
+      // The item that ran this turn names itself: with two items running, "the running Assignment" is the first one
+      // created, so a failure reported without it lands on the wrong item.
+      this.failed(ticket.id, String(refusal), this.attempts.get(idle.id) ?? 0,
+        idle.subtask ? { subtaskId: idle.subtask.subtaskId } : undefined)
       return
     }
     // A turn that ended as turns do starts the count of passing failures again.
