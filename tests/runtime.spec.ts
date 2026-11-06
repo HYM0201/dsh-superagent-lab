@@ -22,7 +22,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { feishuKind } from '../src/sources/feishu.ts'
 import { githubKind, pollRound } from '../src/sources/github.ts'
 import { CliError, Commands } from '../src/infra/commands.ts'
-import { UserError, key, runningAssignment, said, threadKey, waitsForPerson, type Trigger } from '../src/core/index.ts'
+import { UserError, key, runningAssignment, said, threadKey, waitsForPerson, type Ticket, type Trigger } from '../src/core/index.ts'
 import { feishuTrigger } from '../src/sources/feishu.ts'
 import { feishuChannel } from '../src/sources/feishu-trigger.ts'
 import { commentTrigger, githubChannel } from '../src/sources/github-trigger.ts'
@@ -1924,4 +1924,27 @@ it('leaves an Assignment without tokens when the host has no usage projection, r
   await runtime.idle()
   // Absent, not zero: a deployment that cannot read the total has measured nothing, and a zero would claim otherwise.
   expect(runtime.store.tickets.get(ticket.id)!.assignments.at(-1)).not.toHaveProperty('tokens')
+})
+
+it('honors the configured queue window instead of the five-minute default', async () => {
+  // The queue window is a setting, and a setting that never reaches the diagnosis is a lie the panel tells: a person
+  // who narrowed it to 17s on a fast machine would still be told a launch is merely waiting after a full minute. The
+  // minute here sits between the configured 17s and the default 5min, so only a window that was actually passed
+  // through can call this launch stuck.
+  const saved = runtime.store.settings()
+  runtime.store.saveSettings({ ...saved, eval: { ...saved.eval, watch: { ...saved.eval.watch, queueSeconds: 17 } } })
+  const queuedAt = new Date(Date.now() - 60_000).toISOString()
+  const queued: Ticket = {
+    id: 't-queued', title: 'A queued launch', decisionId: 'd-queued',
+    mandate: { strength: 'explicit', policyVersion: 'v1', basis: { via: 'listed', sender: 'local-user' },
+      actor: { source: 'dsh', id: 'local-user' }, scope: 'small' },
+    origin: { triggerId: 'tr-queued', triggerIds: ['tr-queued'] },
+    channels: [], assignments: [{ id: 'a-queued', state: 'pending', createdAt: queuedAt }],
+    inputs: [], undelivered: [], createdAt: queuedAt, updatedAt: queuedAt,
+  }
+  runtime.store.tickets.save(queued)
+  const view = await runtime.watchdogView()
+  expect(view.windows).toEqual({ activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 17_000 })
+  expect(view.entries.map(entry => [entry.ticketId, entry.status])).toEqual([['t-queued', 'queued']])
+  expect(view.entries[0]!.reason).toMatch(/the launch itself is stuck/)
 })

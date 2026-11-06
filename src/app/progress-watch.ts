@@ -43,7 +43,7 @@ export interface ProgressEntry {
   /** When the Ticket last produced task evidence, which `progress` reports alone do not count as. */
   readonly lastEvidenceAt?: string
   /** How long each window was, so a reader knows which threshold fired. */
-  readonly windows: { activityMs: number; evidenceMs: number }
+  readonly windows: WatchWindows
   readonly checkedAt: string
 }
 
@@ -136,7 +136,7 @@ export function diagnose(ticket: Ticket, input: WatchInput): ProgressEntry {
     ...assignment ? { sessionId: sessionOf(ticket.id, assignment) } : {},
     ...activity !== undefined ? { lastActivityAt: new Date(activity).toISOString() } : {},
     ...evidence !== undefined ? { lastEvidenceAt: new Date(evidence).toISOString() } : {},
-    windows: { activityMs: windows.activityMs, evidenceMs: windows.evidenceMs }, checkedAt }
+    windows: { activityMs: windows.activityMs, evidenceMs: windows.evidenceMs, queueMs: windows.queueMs }, checkedAt }
   const since = (value: number | undefined): number => value === undefined ? Number.POSITIVE_INFINITY : input.now - value
 
   // An ended Ticket is not a stalled one; its last diagnosis stays readable but is not re-judged.

@@ -371,7 +371,7 @@ export class Runtime extends Service implements SourceHost {
     // The windows are configurable because the right silence depends on the machine: a host running long builds needs
     // a wider window or every healthy Ticket is reported, and one exercising the diagnosis needs a narrower one.
     const windows = { activityMs: settings.eval.watch.activitySeconds * 1_000,
-      evidenceMs: settings.eval.watch.evidenceSeconds * 1_000 }
+      evidenceMs: settings.eval.watch.evidenceSeconds * 1_000, queueMs: settings.eval.watch.queueSeconds * 1_000 }
     const entries = diagnoseAll({ tickets: this.store.tickets.open(), settings, now: Date.parse(checkedAt),
       windows, slotFree: this.executor.activeCount() < settings.executor.maxWorkers,
       sessionExists: sessionId => this.ctx.agents.get(sessionId as never) ? true : undefined })

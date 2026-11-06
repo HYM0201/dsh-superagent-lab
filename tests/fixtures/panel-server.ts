@@ -402,9 +402,9 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
       reasoning: { efforts: [{ id: 'low', name: 'Low' }] } }] }] }) },
   // The panel does not read the watchdog route; it exists for a script, and this fixture has no open Ticket to diagnose.
   'GET watchdog': { answer: () => ({ checkedAt: '2026-09-09T00:00:00Z', entries: [],
-    windows: { activityMs: 600_000, evidenceMs: 1_200_000 } }) },
+    windows: { activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 300_000 } }) },
   'GET watchdog/notices': { answer: () => ({ checkedAt: '2026-09-09T00:00:00Z',
-    windows: { activityMs: 600_000, evidenceMs: 1_200_000 }, raised: [], cleared: [], changed: [], repeated: [] }) },
+    windows: { activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 300_000 }, raised: [], cleared: [], changed: [], repeated: [] }) },
   'GET prompts': { query: ['revision', 'offset'], answer: () => server.prompts },
   'PUT prompts': { body: true, answer: ({ body }) => {
     const { revision } = server.prompts

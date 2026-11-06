@@ -12,7 +12,7 @@ import type { Ticket } from '../src/core/index.ts'
 
 /** An entry in the given status, with the fields the bridge reads. */
 const entryOf = (status: ProgressEntry['status'], id = 't1'): ProgressEntry => ({ ticketId: id, status,
-  reason: `timestamps say ${status}`, windows: { activityMs: 600_000, evidenceMs: 1_200_000 },
+  reason: `timestamps say ${status}`, windows: { activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 300_000 },
   checkedAt: '2026-11-02T02:00:00.000Z' })
 
 /** A ticket with one report and no person inputs, so `reviewWindow` holds exactly that report. */

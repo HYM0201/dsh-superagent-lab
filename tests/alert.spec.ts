@@ -12,7 +12,7 @@ import type { AlertRecord as Record } from '../src/kv.ts'
 
 const NOW = Date.parse('2026-11-02T04:00:00Z')
 const entryOf = (status: ProgressEntry['status']): ProgressEntry => ({ ticketId: 't1', status,
-  reason: `timestamps say ${status}`, windows: { activityMs: 600_000, evidenceMs: 1_200_000 },
+  reason: `timestamps say ${status}`, windows: { activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 300_000 },
   checkedAt: new Date(NOW).toISOString() })
 const recordOf = (status: string, sinceMs: number, rounds = 1): Record => ({ status, since: new Date(sinceMs).toISOString(),
   rounds, lastAt: new Date(sinceMs).toISOString() })

@@ -51,7 +51,7 @@ describe('the watchdog route', () => {
   })
   it('reports the windows it used, so a reader knows which threshold fired', () => {
     const entries = diagnoseAll({ tickets: [stalled('t1', 25)], settings: SettingsSchema.parse({}), now: NOW, slotFree: true })
-    expect(entries[0]!.windows).toEqual({ activityMs: 600_000, evidenceMs: 1_200_000 })
+    expect(entries[0]!.windows).toEqual({ activityMs: 600_000, evidenceMs: 1_200_000, queueMs: 300_000 })
     expect(entries[0]!.lastEvidenceAt).toBeUndefined()
   })
   it('answers nothing for a deployment whose Tickets are all moving or ended', () => {

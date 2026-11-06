@@ -145,7 +145,7 @@ export type StateView = ReturnType<typeof stateView>
  */
 export interface WatchdogNotices {
   readonly checkedAt: string
-  readonly windows: { activityMs: number; evidenceMs: number }
+  readonly windows: { activityMs: number; evidenceMs: number; queueMs: number }
   /** Concerns that started since the last poll. */
   readonly raised: readonly { ticketId: string; status: string; reason: string }[]
   /** Concerns that cleared since the last poll, with how long they had held. */
@@ -160,7 +160,7 @@ export interface WatchdogNotices {
 export interface WatchdogView {
   readonly checkedAt: string
   readonly entries: readonly ProgressEntry[]
-  readonly windows: { activityMs: number; evidenceMs: number }
+  readonly windows: { activityMs: number; evidenceMs: number; queueMs: number }
   /**
    * Set when the caller asked for a model review, which is the only case that spends a provider call.
    *
