@@ -42,15 +42,21 @@ export interface SourcePolicyPart<P extends Record<string, unknown>> {
 /** UI link for a channel address; `triggerId` names the Trigger whose own deep link is preferred when available. */
 export interface ChannelLink { url: string; label: Localized; triggerId?: string }
 export type ChannelLinks = Partial<Pick<Deployment, 'repository' | 'feishu'>>
+/**
+ * What a Channel did with a message: it went out (`sent`, with the reference the other side gave back so a later version
+ * can be edited in place), the target no longer accepts replies (`gone`), or its kind is not installed (`waiting`).
+ */
+export type SendResult = { status: 'sent'; ref?: string } | { status: 'gone' } | { status: 'waiting' }
 /** Outbound messaging adapter for a source kind's threads. */
 export interface SourceChannel<C> {
   /** Whether a reply may still go to `address`; without it, every address may receive replies. */
   allowed?(address: Record<string, string>, config: C): boolean
   /**
-   * Sends a message idempotently by ID; returns `'gone'` when the target conversation no longer accepts replies.
+   * Sends a message idempotently by ID, or edits what it already sent when this is a later version and the other side
+   * allows editing; returns `gone` when the target conversation no longer accepts replies.
    * @throws when delivery failed but may succeed on a later retry.
    */
-  send(host: Pick<SourceContext, 'commands'>, message: OutboundMessage): Promise<'sent' | 'gone'>
+  send(host: Pick<SourceContext, 'commands'>, message: OutboundMessage): Promise<SendResult>
   /** Returns the URL and label for `address`; `url` is empty when `links` lack the required deployment info. */
   link(address: Record<string, string>, links: ChannelLinks): ChannelLink
 }

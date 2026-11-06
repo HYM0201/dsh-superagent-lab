@@ -32,7 +32,7 @@ function harness(trigger: Trigger) {
   const announced = new Map<string, number>()
   const host: EvalNoticeHost = { store: repo,
     announced: { has: id => announced.has(id), add: id => { announced.set(id, Date.now()) }, clear: id => { announced.delete(id) } },
-    send: async message => { sent.push(message); return 'sent' } }
+    send: async message => { sent.push(message); return { status: 'sent' as const } } }
   /** Let every Eval of the queued message expire: delivered, timed out, requeued twice, then recorded unavailable. */
   const expire = () => {
     engine.receive(trigger)
@@ -50,7 +50,7 @@ describe('eval timeout notice', () => {
     h.expire()
     expect(h.repo.decisions.byThread('dsh:s1')).toEqual([expect.objectContaining({ kind: 'unavailable', reason: [{ code: 'timeout' }] })])
     await h.announce()
-    expect(h.sent).toEqual([{ id: expect.any(String), channel: message('').channel, kind: 'notice',
+    expect(h.sent).toEqual([{ id: expect.any(String), channel: message('').channel, kind: 'notice', version: 1,
       text: '评估超时未处理：「重构一下 src/app/runtime.ts 里的启动流程」，再说一次就重新判断。' }])
     // A restarted host replays the same event; the person reads the line once.
     await h.announce()

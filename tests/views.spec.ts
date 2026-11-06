@@ -31,7 +31,7 @@ beforeEach(() => {
 afterEach(() => { store.close(); removeTree(directory) })
 const links = (channel: ChannelRef) => (channel.source === 'feishu' ? feishuLink : githubLink)(channel.address, {})
 const drop = (id: string, channel: ChannelRef, ticketId?: string) => {
-  const message = { id, channel, text: id, kind: 'reply' as const, ...ticketId ? { ticketId } : {} }
+  const message = { id, channel, text: id, kind: 'reply' as const, version: 1, ...ticketId ? { ticketId } : {} }
   store.receipts.add(message)
   store.receipts.settle(message, 'channelGone')
 }

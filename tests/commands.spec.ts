@@ -10,7 +10,7 @@ import { SettingsSchema } from '../src/policy.ts'
 import { key, type OutboundMessage } from '../src/core/index.ts'
 import { testDeployment, testGithub } from './fixtures/deployment.ts'
 import { asciiTemp } from './fixtures/program.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Stand-in programs live outside the package, in a directory this platform can carry in a batch file. */
@@ -21,7 +21,7 @@ sources.register(feishuKind); sources.register(githubKind)
 const send = (commands: Commands, message: OutboundMessage) => sources.send(message, commands)
 const deployment = testDeployment({ github: testGithub({ cli: '/path/agent-gh' }) })
 const REPOSITORY = deployment.repository
-const reply = { id: 'stable-operation', channel: githubChannel(8), text: 'Done', kind: 'reply' as const }
+const reply = { id: 'stable-operation', channel: githubChannel(8), text: 'Done', kind: 'reply' as const, version: 1 }
 describe('account-isolated operations', () => {
   it('uses the agent account\'s GitHub CLI and preserves literal shell metacharacters in argv', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal); const run = vi.spyOn(commands,'run').mockResolvedValue('{}')
@@ -45,24 +45,42 @@ describe('account-isolated operations', () => {
   })
   it('reconciles an uncertain GitHub send with its stable marker', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal)
-    vi.spyOn(commands,'pages').mockResolvedValue([{ body:'<!-- dsh-superagent:stable-operation -->',user:{login:'agent-bot'} }])
+    vi.spyOn(commands,'pages').mockResolvedValue([{ id: 91, body:'<!-- dsh-superagent:stable-operation -->', user:{login:'agent-bot'} }])
     const gh = vi.spyOn(commands,'gh')
     await send(commands, reply); expect(gh).not.toHaveBeenCalled()
   })
   it('posts the reply as the model wrote it, only to the fixed repository', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal); vi.spyOn(commands,'pages').mockResolvedValue([])
-    const gh = vi.spyOn(commands,'gh').mockResolvedValue({})
+    // The body file is removed once the send returns, so what it held is read at the moment the CLI is handed it.
+    const bodies: string[] = []
+    const gh = vi.spyOn(commands,'gh').mockImplementation(async (args: string[]) => {
+      const at = args.indexOf('--input')
+      if (at >= 0 && args[at + 1]) bodies.push(readFileSync(args[at + 1]!, 'utf8'))
+      return { id: 501 } as never
+    })
     await send(commands, reply)
     // The disclosure line is prompt text: the model writes it, and the host adds nothing.
-    expect(gh).toHaveBeenCalledWith(['api',`repos/${REPOSITORY}/issues/8/comments`,'--method','POST','-f',expect.stringMatching(/^body=Done\n\n<!-- dsh-superagent:stable-operation -->$/)])
+    const call = gh.mock.calls.at(-1)![0] as string[]
+    expect(call.slice(0, 4)).toEqual(['api', `repos/${REPOSITORY}/issues/8/comments`, '--method', 'POST'])
+    // The body travels in a file: passed inline, `cmd /s /c` cuts it at the first newline and the marker behind it
+    // never reaches GitHub, which is why the same comment used to be posted twice.
+    expect(call[4]).toBe('--input')
+    expect(call).not.toContain('-f')
+    expect(call.every(part => !part.includes('\n'))).toBe(true)
+    // What the file held is the whole point: a body that lost its marker would be posted again on the next try.
+    // `--input` takes a JSON payload, so the body is read out of it: the marker has to survive the trip into the file.
+    expect((JSON.parse(bodies.at(-1)!) as { body: string }).body)
+      .toBe(`Done\n\n<!-- dsh-superagent:stable-operation -->`)
     await expect(new Commands(() => deployment, {}, new AbortController().signal).pages(z.unknown(),
       '../../someone/else/issues')).rejects.toThrow()
   })
   it('routes review-comment replies to the root review comment', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal); vi.spyOn(commands,'pages').mockResolvedValue([])
-    const gh = vi.spyOn(commands,'gh').mockResolvedValueOnce({ id: 7, in_reply_to_id: 3 }).mockResolvedValueOnce({})
+    const gh = vi.spyOn(commands,'gh').mockResolvedValueOnce({ id: 7, in_reply_to_id: 3 }).mockResolvedValueOnce({ id: 502 })
     await send(commands, { ...reply, channel: githubChannel(8, `https://github.com/${REPOSITORY}/pull/8#discussion_r7`) })
-    expect(gh.mock.calls[1]![0]).toEqual(['api', `repos/${REPOSITORY}/pulls/8/comments/3/replies`, '--method', 'POST', '-f', expect.stringContaining('Done')])
+    const routed = gh.mock.calls[1]![0] as string[]
+    expect(routed.slice(0, 4)).toEqual(['api', `repos/${REPOSITORY}/pulls/8/comments/3/replies`, '--method', 'POST'])
+    expect(routed[4]).toBe('--input')
   })
   it('uses Feishu bot identity and one idempotency key on retries', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal); const run = vi.spyOn(commands,'run').mockResolvedValue('{"ok":true,"data":{}}')
@@ -86,7 +104,7 @@ describe('Channels', () => {
     for (const [code, message] of [[230011, 'The message is recalled'], [230001, 'message not found'], [231003,
       'The message is withdrawn']] as const) {
       run.mockRejectedValueOnce(lark(code, message))
-      expect(await send(value, feishu)).toBe('gone')
+      expect(await send(value, feishu)).toEqual({ status: 'gone' })
     }
     run.mockRejectedValueOnce(lark(232011, 'operator is not in the chat'))
     const hint = 'The Feishu bot is not a member of the chat. Add the bot in the chat settings, then retry.'
@@ -106,7 +124,7 @@ describe('Channels', () => {
     const gh = vi.spyOn(value, 'gh')
     for (const stderr of ['gh: This issue was deleted (HTTP 410)', 'gh: Unable to create comment because issue is locked. (HTTP 403)']) {
       gh.mockRejectedValueOnce(commandError({ stderr, code: 1 }))
-      expect(await send(value, reply)).toBe('gone')
+      expect(await send(value, reply)).toEqual({ status: 'gone' })
     }
     // GitHub also answers 404 for a private repository the agent lost access to, so 404 is retried rather than dropped.
     for (const stderr of ['gh: Not Found (HTTP 404)', 'gh: Server Error (HTTP 500)']) {
@@ -118,11 +136,14 @@ describe('Channels', () => {
     const value = commands()
     const pages = vi.spyOn(value, 'pages').mockResolvedValue([])
     const gh = vi.spyOn(value, 'gh')
-      .mockRejectedValueOnce(commandError({ stderr: 'gh: Not Found (HTTP 404)', code: 1 })).mockResolvedValueOnce({})
-    expect(await send(value, { ...reply, channel: githubChannel(8, `https://github.com/${REPOSITORY}/pull/8#discussion_r7`) })).toBe('sent')
+      .mockRejectedValueOnce(commandError({ stderr: 'gh: Not Found (HTTP 404)', code: 1 })).mockResolvedValueOnce({ id: 503 })
+    // The reply lands on the PR's own conversation and comes back with the id it was given, which is what a later
+    // version of the same message would edit.
+    expect(await send(value, { ...reply, channel: githubChannel(8, `https://github.com/${REPOSITORY}/pull/8#discussion_r7`) }))
+      .toEqual({ status: 'sent', ref: '503' })
     expect((pages.mock.calls[0] as unknown[])[1]).toBe('issues/8/comments')
-    const post = ['api', `repos/${REPOSITORY}/issues/8/comments`, '--method', 'POST', '-f', expect.stringContaining('Done')]
-    expect(gh.mock.calls[1]![0]).toEqual(post)
+    const post = ['api', `repos/${REPOSITORY}/issues/8/comments`, '--method', 'POST', '--input']
+    expect((gh.mock.calls[1]![0] as string[]).slice(0, 5)).toEqual(post)
   })
   it('link each address to its page with its label', () => {
     const links = { repository: REPOSITORY, feishu: deployment.feishu! }

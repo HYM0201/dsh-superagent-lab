@@ -8,6 +8,7 @@
  */
 import { key, type Decision, type DomainEvent, type OutboundMessage, type Repositories, type Trigger } from '../core/index.ts'
 import { family } from '../kv.ts'
+import type { SendResult } from '../sources/kind.ts'
 import { SOURCE } from '../sources/dsh-trigger.ts'
 import type { Store } from './store.ts'
 
@@ -46,7 +47,7 @@ export interface EvalNoticeHost {
   /** Whether this Decision was announced before, and the record that makes that true across a restart. */
   readonly announced: { has(decisionId: string): boolean; add(decisionId: string): void; clear(decisionId: string): void }
   /** Sends through the Trigger's Channel; a Source with none answers `gone` or `waiting`, which is no failure to record. */
-  readonly send: (message: OutboundMessage) => Promise<'sent' | 'gone' | 'waiting'>
+  readonly send: (message: OutboundMessage) => Promise<SendResult>
 }
 
 /** Binds the announcement record to the store's key-value table. */
@@ -77,6 +78,6 @@ export async function evalNotice(host: EvalNoticeHost, event: DomainEvent): Prom
   if (!trigger?.channel || host.announced.has(decision.id)) return
   host.announced.add(decision.id)
   // The id names the Decision, so the Channel's own deduplication agrees with this record about what was already said.
-  const message: OutboundMessage = { id: key('eval-notice', decision.id), channel: trigger.channel, text: evalTimeoutNotice(trigger.text), kind: 'notice' }
+  const message: OutboundMessage = { id: key('eval-notice', decision.id), channel: trigger.channel, text: evalTimeoutNotice(trigger.text), kind: 'notice', version: 1 }
   try { await host.send(message) } catch (error) { host.announced.clear(decision.id); throw error }
 }

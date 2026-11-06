@@ -230,6 +230,7 @@ export class Tickets extends EnginePart {
       channel: trigger.channel,
       kind: 'notice',
       ticketId: ticket.id,
+      version: 1,
       text: `[dsh-superagent] This Ticket ran as ${plan.subtasks.length} items: ${lines}. Each item reports in its own directory.`
     })
   }
@@ -491,7 +492,7 @@ export class Tickets extends EnginePart {
     this.repo.tickets.save(ticket)
     const channel = this.repo.triggers.get(triggerId)?.channel
     if (channel) {
-      this.options.outbox.send({ id: key('notice', ticket.id, 'approval'), channel, kind: 'notice', ticketId: ticket.id,
+      this.options.outbox.send({ id: key('notice', ticket.id, 'approval'), channel, kind: 'notice', ticketId: ticket.id, version: 1,
         text: `[dsh-superagent] ${question}` })
     }
   }
@@ -660,7 +661,7 @@ export class Tickets extends EnginePart {
     const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
     if (!trigger?.channel) return
     const one = count === 1
-    this.options.outbox.send({ id: key('notice', ticket.id, 'during'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+    this.options.outbox.send({ id: key('notice', ticket.id, 'during'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id, version: 1,
       text: `[dsh-superagent] ${count} message${one ? '' : 's'} arrived while this Ticket was running. What it reported is above;`
         + ` if something you asked for in ${one ? 'that message' : 'those messages'} is missing, say 继续 to have it taken on.` })
   }
@@ -669,7 +670,7 @@ export class Tickets extends EnginePart {
     const origin = this.repo.triggers.get(ticket.origin.triggerId)
     const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
     if (!trigger?.channel) return
-    this.options.outbox.send({ id: key('notice', ticket.id, 'skipped'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+    this.options.outbox.send({ id: key('notice', ticket.id, 'skipped'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id, version: 1,
       text: `[dsh-superagent] This Ticket ended saying the work was done, but its report.json leaves these undone: ${skipped.join('; ')}. Say 继续 to have them tried.` })
   }
   private warnUnproduced(ticket: Ticket, missing: readonly string[]): void {
@@ -677,7 +678,7 @@ export class Tickets extends EnginePart {
     const origin = this.repo.triggers.get(ticket.origin.triggerId)
     const trigger = [...this.triggersOf(ticket), ...origin ? [origin] : []].find(candidate => candidate.human && candidate.channel)
     if (!trigger?.channel) return
-    this.options.outbox.send({ id: key('notice', ticket.id, 'unproduced'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id,
+    this.options.outbox.send({ id: key('notice', ticket.id, 'unproduced'), channel: trigger.channel, kind: 'notice', ticketId: ticket.id, version: 1,
       text: `[dsh-superagent] This Ticket ended saying the work was done, but ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on disk. Say 继续 to have it tried again.` })
   }
   /**

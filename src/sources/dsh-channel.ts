@@ -10,7 +10,7 @@
 import type { OutboundMessage } from '../core/index.ts'
 import { AgentDelivery } from '../app/delivery.ts'
 import type { SourceContext } from './host.ts'
-import type { ChannelLink, ChannelLinks, SourceChannel } from './kind.ts'
+import type { ChannelLink, ChannelLinks, SendResult, SourceChannel } from './kind.ts'
 import { SOURCE } from './dsh-trigger.ts'
 
 /** What a `dsh` Channel needs from the host: the delivery that knows each Session's history, and how to find one. */
@@ -59,22 +59,24 @@ const targetOf = (message: OutboundMessage): { sessionId: string; messageId: str
  * @param host - the delivery, the Session lookup and the store check.
  * @param message - the outgoing acknowledgement, reply, notice or result.
  */
-export async function sendDsh(host: DshChannelHost, message: OutboundMessage): Promise<'sent' | 'gone'> {
+export async function sendDsh(host: DshChannelHost, message: OutboundMessage): Promise<SendResult> {
   const { sessionId } = targetOf(message)
   const agent = host.agent(sessionId)
   if (agent) {
-    if (!worthWriting(message)) return 'sent'
+    const version = message.version ?? 1
+    if (!worthWriting(message)) return { status: 'sent' }
     // Written as it stands: a reply is the result the person is waiting for, and a notice is an instruction such as
     // "say 批准 to start it". A preamble telling the agent not to repeat the work said the same thing to all of them and
     // left the person reading "已转交" where the result belonged.
     // Queued rather than injected: an injected message waits in the next step of a turn that may never start, so a
         // result written into an idle Session stayed unread until the person happened to write again. A queued message
         // wakes the Session and is read in a turn of its own.
-        await host.delivery.send(agent as never, message.id, message.text, 'queue', new AbortController().signal)
-    return 'sent'
+        await host.delivery.send(agent as never, version > 1 ? `${message.id}#v${version}` : message.id,
+          version > 1 ? `(v${version}) ${message.text}` : message.text, 'queue', new AbortController().signal)
+    return { status: 'sent' }
   }
   // No loaded agent: the Session is still stored whenever a person has it and is merely not viewing it.
-  return (await host.stored(sessionId)) ? 'sent' : 'gone'
+  return (await host.stored(sessionId)) ? { status: 'sent' } : { status: 'gone' }
 }
 
 /**

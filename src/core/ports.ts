@@ -93,8 +93,20 @@ export interface PlanSwitch {
   request(ticket: Ticket, ticketId: string): void
 }
 
-/** A message for a Channel; `ticketId` names the Ticket it is for, when there is one. */
-export interface OutboundMessage { id: string; channel: ChannelRef; text: string; kind: 'acknowledgement' | 'reply' | 'notice'; ticketId?: string }
+/**
+ * A message for a Channel; `ticketId` names the Ticket it is for, when there is one.
+ *
+ * `version` counts up when the same message is written again with new content: the id stays, so a Channel that can edit
+ * what it wrote updates in place, and one that cannot appends the newer version instead. `ref` is what the Channel got
+ * back from the other side (a comment id, a message id); without it there is nothing to edit, and the message appends.
+ */
+export interface OutboundMessage {
+  id: string; channel: ChannelRef; text: string; kind: 'acknowledgement' | 'reply' | 'notice'; ticketId?: string
+  /** Which writing of this message this is, from 1; a larger number means the earlier one is out of date. */
+  version: number
+  /** What the Channel got back for the version it sent, which a later version edits in place when the Channel can. */
+  ref?: string
+}
 /** A queued message waits (`pending`), went out (`sent`), or was dropped because its conversation can never receive it (`dropped`). */
 export type ReplyStatus = 'pending' | 'sent' | 'dropped'
 /** The messages queued for Channels; the Engine queues them inside its commands, and a sender delivers them later. */

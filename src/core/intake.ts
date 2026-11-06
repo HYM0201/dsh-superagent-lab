@@ -134,7 +134,7 @@ export class Intake extends EnginePart {
     // turn: measured on this host, one request produced three "已转交" answers, one for the message and one for each line
     // injected into the running turn. Other channels have no agent of their own and still need to be told.
     if (channel.source === 'dsh') return
-    this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice',
+    this.options.outbox.send({ id: key('hold-off', trigger.id), channel, kind: 'notice', version: 1,
       text: taken ? TAKEN_ON : HOLD_OFF })
   }
 }

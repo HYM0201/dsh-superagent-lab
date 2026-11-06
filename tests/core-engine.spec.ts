@@ -192,8 +192,8 @@ describe('eval', () => {
     expect(h.repo.threads.get('chat:t1')?.subscriptions).toEqual([ticket.id])
     // The hold-off notice leaves first: it is what stops the bound Session's own agent, before any acknowledgement
     // can say the work is underway.
-    expect(h.outbox).toEqual([{ id: key('hold-off', '1'), channel: trigger('1').channel, text: HOLD_OFF, kind: 'notice' },
-      { id: key('ack', '1'), channel: trigger('1').channel, text: 'ok', kind: 'acknowledgement', ticketId: ticket.id }])
+    expect(h.outbox).toEqual([{ id: key('hold-off', '1'), channel: trigger('1').channel, text: HOLD_OFF, kind: 'notice', version: 1 },
+      { id: key('ack', '1'), channel: trigger('1').channel, text: 'ok', kind: 'acknowledgement', version: 1, ticketId: ticket.id }])
     expect(h.executor.start).toHaveBeenCalledOnce()
   })
   it('refuses to decide an eval that a later eval replaced, and decides the later one', async () => {
@@ -214,7 +214,7 @@ describe('eval', () => {
     expect(h.repo.tickets.list()).toEqual([])
     expect(h.repo.threads.get('chat:t1')).toMatchObject({ evaluating: { id: evalId }, subscriptions: [] })
     // Only a person's message earns a hold-off, and a refused accept records none of its own.
-    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), kind: 'notice' })])
+    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), kind: 'notice', version: 1 })])
   })
   it('records unavailable when the policy version changed during assessment', async () => {
     const h = harness()
@@ -455,12 +455,12 @@ describe('resume and stop', () => {
     const ticketId = await ended(h, 'executor')
     h.outbox.length = 0
     h.engine.receive(resumes('2', { actor: guest }))
-    expect(h.outbox).toEqual([{ id: key('hold-off', '2'), channel: trigger('2').channel, kind: 'notice', text: TAKEN_ON }])
+    expect(h.outbox).toEqual([{ id: key('hold-off', '2'), channel: trigger('2').channel, kind: 'notice', version: 1, text: TAKEN_ON }])
     // A message nothing owns says the other thing: a decision is pending, not a worker already on it.
     h.outbox.length = 0
     h.engine.receive(trigger('9', { text: 'create ok9.txt', actor: guest, threads: [{ source: 'chat', id: 't9' }] }))
     expect(h.outbox).toEqual([{ id: key('hold-off', '9'),
-      channel: trigger('9', { threads: [{ source: 'chat', id: 't9' }] }).channel, kind: 'notice', text: HOLD_OFF }])
+      channel: trigger('9', { threads: [{ source: 'chat', id: 't9' }] }).channel, kind: 'notice', version: 1, text: HOLD_OFF }])
     void ticketId
   })
   it('says nothing to a bound Session, whose own agent answered the person in the same second', async () => {
@@ -851,7 +851,7 @@ describe('follow-up owners', () => {
     const ticketId = accepted(h).ticketId!
     h.engine.report(ticketId, { state: 'progress', summary: 'working' })
     h.tick(1); h.engine.receive(resumes('2')); h.settle()
-    h.outbox.push({ id: key('ack', '2'), channel: trigger('2').channel!, text: 'On it', kind: 'acknowledgement', ticketId })
+    h.outbox.push({ id: key('ack', '2'), channel: trigger('2').channel!, text: 'On it', kind: 'acknowledgement', version: 1, ticketId })
     h.engine.report(ticketId, { state: 'dropped', summary: 'nothing to do' })
     expect([h.repo.threads.get('chat:t1')!.pending, h.repo.triggers.disposition('2')!.fanout]).toEqual([[], [ticketId]])
   })
@@ -1193,7 +1193,7 @@ describe('direct decisions', () => {
     const second = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Other', scope: 'small', reason: 'routed', acknowledgement: 'On it' })
     expect(second.ticketId).not.toBe(first.ticketId)
     expect(h.repo.tickets.get(second.ticketId!)!.origin).toEqual({ triggerId: '2', triggerIds: ['2'] })
-    expect(h.outbox.find(message => message.id === key('ack', '2'))).toMatchObject({ text: 'On it', kind: 'acknowledgement' })
+    expect(h.outbox.find(message => message.id === key('ack', '2'))).toMatchObject({ text: 'On it', kind: 'acknowledgement', version: 1 })
     // The replayed request still answers with the ticket it started.
     expect(h.engine.decide('1', { kind: 'accept', title: 'Again', scope: 'small', reason: 'again' })).toEqual(first)
   })
@@ -1271,7 +1271,7 @@ describe('replies', () => {
     expect(() => h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Yes' })).toThrow(new UserError('noAnswer'))
     h.engine.report(ticketId, { state: 'progress', summary: 'Yes', answers: '2' })
     expect(h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Yes' })).toMatchObject({ status: 'pending', reused: false })
-    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: 'Yes', kind: 'reply' })
+    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: 'Yes', kind: 'reply', version: 1 })
     expect(h.repo.tickets.get(ticketId)!.answers).toEqual([])
     expect(() => h.engine.reply({ purpose: 'result', ticketId, text: 'Done' })).toThrow(new UserError('notReady'))
     h.engine.report(ticketId, { state: 'progress', summary: 'asking', question: 'Which color?', askedBy: '2' })
@@ -1457,7 +1457,7 @@ describe('Evals across Policy versions, revoked Mandates and mixed batches', () 
     expect(h.requests.at(-1)!.triggers.map(item => item.id)).toEqual(['1', '2'])
     const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Fix', scope: 'small', reason: 'r', acknowledgement: 'ok' })
     expect(h.repo.tickets.get(decision.ticketId!)!.origin).toEqual({ triggerId: '1', triggerIds: ['1', '2'] })
-    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), channel: trigger('1').channel, kind: 'notice' }),
+    expect(h.outbox).toEqual([expect.objectContaining({ id: key('hold-off', '1'), channel: trigger('1').channel, kind: 'notice', version: 1 }),
       expect.objectContaining({ id: key('ack', '1'), channel: trigger('1').channel })])
   })
 })

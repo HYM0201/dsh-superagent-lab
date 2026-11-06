@@ -192,9 +192,9 @@ describe('reading a Session', () => {
  * answers: written through a live agent, written for a stored but unloaded Session, and gone only for an unknown id.
  */
 describe('a reply lands in a stored Session that is not loaded', () => {
-  const message = { id: 'out-1', kind: 'acknowledgement', text: '收到', channel: { source: SOURCE,
+  const message = { id: 'out-1', kind: 'acknowledgement', version: 1, text: '收到', channel: { source: SOURCE,
     thread: 'dsh:session-1', address: { sessionId: 'session-1', messageId: 'm1' } } } as never
-  const reply = { id: 'out-2', kind: 'reply', text: 'H:\\study\\ok8.txt 已创建', channel: { source: SOURCE,
+  const reply = { id: 'out-2', kind: 'reply', version: 1, text: 'H:\\study\\ok8.txt 已创建', channel: { source: SOURCE,
     thread: 'dsh:session-1', address: { sessionId: 'session-1', messageId: 'm1' } } } as never
 
   it('writes the result as it stands, so the person reads what the worker reported', async () => {
@@ -203,7 +203,7 @@ describe('a reply lands in a stored Session that is not loaded', () => {
     const sent: { id: string; text: string; mode: unknown }[] = []
     const host = { delivery: { send: async (_agent: never, id: string, text: string, mode: unknown) => { sent.push({ id, text, mode }) } },
       agent: () => ({ id: 'session-1' }), stored: async () => true }
-    expect(await sendDsh(host as never, reply)).toBe('sent')
+    expect(await sendDsh(host as never, reply)).toEqual({ status: 'sent' })
     // Queued rather than injected: a result written into an idle Session has to start a turn, or it sits unread until the
     // person writes again — measured at twenty minutes on a real run.
     expect(sent).toEqual([{ id: 'out-2', text: 'H:\\study\\ok8.txt 已创建', mode: 'queue' }])
@@ -213,15 +213,15 @@ describe('a reply lands in a stored Session that is not loaded', () => {
     // one request produced three `已转交` answers, one for the message and one for each line injected beside it.
     const host = { delivery: { send: async () => { throw new Error('an acknowledgement must not be written') } },
       agent: () => ({ id: 'session-1' }), stored: async () => true }
-    expect(await sendDsh(host as never, message)).toBe('sent')
+    expect(await sendDsh(host as never, message)).toEqual({ status: 'sent' })
   })
   it('reports sent rather than gone for a stored Session with no loaded agent', async () => {
     const host = { delivery: { send: async () => { throw new Error('delivery must not run without an agent') } },
       agent: () => undefined, stored: async () => true }
-    expect(await sendDsh(host as never, message)).toBe('sent')
+    expect(await sendDsh(host as never, message)).toEqual({ status: 'sent' })
   })
   it('reports gone only when the store holds no Session by that id', async () => {
     const host = { delivery: { send: async () => {} }, agent: () => undefined, stored: async () => false }
-    expect(await sendDsh(host as never, message)).toBe('gone')
+    expect(await sendDsh(host as never, message)).toEqual({ status: 'gone' })
   })
 })

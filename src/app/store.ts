@@ -316,24 +316,68 @@ export class Store implements Repositories {
       JOIN outbox message ON message.id = ? LEFT JOIN effect ON effect.kind = 'reply' AND effect.key = earlier.id
       WHERE earlier.pending = message.pending AND earlier.rowid < message.rowid AND IFNULL(effect.attempts, 0) < ? LIMIT 1`).get(id, failures),
     /**
-     * Records a new pending message receipt; an already-recorded message ID keeps its original receipt.
-     * @returns Whether the message ID was newly recorded.
+     * Records a message receipt, and says whether a delivery has to be queued for it.
+     *
+     * A first writing is recorded as pending. A later writing of the same message is the newer content for the same id:
+     * while the receipt still waits, its recorded content is replaced and the delivery already queued reads the new one;
+     * once it has been sent, the receipt is recorded again as pending — with a new `rowid`, so it queues behind the
+     * messages that came after it rather than in front of them — and keeps the reference it got back, which is what a
+     * Channel that can edit uses to write in place instead of appending.
+     *
+     * A receipt that was dropped stays dropped: its conversation was found to be permanently unreachable, and a later
+     * writing of the same message will not reach it either.
+     * @returns Whether a delivery effect has to be queued.
      */
     add: (message: OutboundMessage): boolean => {
-      const receipt: Receipt = { ...message, status: 'pending' }
-      return Number(this.db.prepare('INSERT OR IGNORE INTO outbox (id, value) VALUES (?, ?)').run(message.id, JSON.stringify(receipt)).changes) > 0
+      const stored = this.receipts.get(message.id)
+      const version = message.version ?? 1
+      if (!stored) {
+        this.db.prepare('INSERT OR IGNORE INTO outbox (id, value) VALUES (?, ?)')
+          .run(message.id, JSON.stringify({ ...message, status: 'pending' } satisfies Receipt))
+        return true
+      }
+      if (stored.status === 'dropped') return false
+      if (version <= (stored.version ?? 1)) return false
+      const receipt: Receipt = { ...message, status: 'pending', ...stored.ref ? { ref: stored.ref } : {} }
+      if (stored.status === 'pending') {
+        // The row keeps its place in the queue, but its delivery is queued again: one may already be in flight with the
+        // older content read into it, and that one settles as an older version which the row no longer holds (see
+        // `settle`), so without this the newer content would be marked sent without ever being sent.
+        this.db.prepare('UPDATE outbox SET value = ? WHERE id = ?').run(JSON.stringify(receipt), message.id)
+        return true
+      }
+      this.db.prepare('DELETE FROM outbox WHERE id = ?').run(message.id)
+      this.db.prepare('INSERT INTO outbox (id, value) VALUES (?, ?)').run(message.id, JSON.stringify(receipt))
+      return true
     },
     /**
      * Marks a pending receipt as sent or dropped (with drop reason and timestamp), recreating the receipt if the message
      * was withdrawn while being sent so its ID cannot be queued again.
+     *
+     * `ref` is what the Channel got back this time, kept on the receipt so a later writing of the same message can edit
+     * what was written. A reference is only recorded when there is one: storing an absent one would overwrite the
+     * reference an earlier version recorded.
+     *
+     * A settle only applies to the version the caller actually sent: a delivery that read version 1 into memory and
+     * finished after version 2 was recorded must not mark version 2 as sent, or that version would never go out. Such a
+     * settle changes nothing, and the newer version's own queued delivery settles it.
      */
-    settle: (message: OutboundMessage, outcome: 'sent' | DropReason): void => {
-      const settled = outcome === 'sent' ? { status: 'sent' } : { status: 'dropped', dropped: { at: new Date().toISOString(), reason: outcome } }
+    settle: (message: OutboundMessage, outcome: 'sent' | DropReason, ref?: string): void => {
+      const settled = outcome === 'sent'
+        ? { status: 'sent', ...ref ? { ref } : {} }
+        : { status: 'dropped', dropped: { at: new Date().toISOString(), reason: outcome } }
       const { id, channel, text, kind, ticketId } = message
-      const updated = this.db.prepare("UPDATE outbox SET value = json_patch(value, ?) WHERE id = ? AND value ->> '$.status' = 'pending'")
-        .run(JSON.stringify(settled), id)
-      if (!Number(updated.changes)) this.db.prepare('INSERT OR IGNORE INTO outbox (id, value) VALUES (?, ?)')
-        .run(id, JSON.stringify({ id, channel, text, kind, ...ticketId ? { ticketId } : {}, ...settled }))
+      const version = message.version ?? 1
+      const updated = this.db.prepare(`UPDATE outbox SET value = json_patch(value, ?) WHERE id = ?
+        AND value ->> '$.status' = 'pending' AND IFNULL(value ->> '$.version', 1) = ?`)
+        .run(JSON.stringify(settled), id, version)
+      // A withdrawn version is recorded so its id is not queued again, unless a newer version has since taken its place.
+      if (!Number(updated.changes)) {
+        const current = this.receipts.get(id)
+        if (current && (current.version ?? 1) > version) return
+        this.db.prepare('INSERT OR IGNORE INTO outbox (id, value) VALUES (?, ?)')
+          .run(id, JSON.stringify({ id, channel, text, kind, version, ...ticketId ? { ticketId } : {}, ...settled }))
+      }
     },
     /**
      * Withdraws a pending message that has not yet been sent.
