@@ -41,9 +41,23 @@ the split would produce "the same account" or "not logged in", not two identitie
 The store keeps Mandates, assignments and reports; it does not keep token counts, and it should not start: a count kept
 in the store can disagree with the model provider's bill and would then be trusted anyway.
 
-The numbers do exist in the Session log — an `assistant/message` event carries `usage: {inputTokens, outputTokens,
-totalTokens, cacheReadTokens}`. Where the view can read the worker Session that ran an assignment, it sums those and says
-so; where the log is gone, it says tokens were not recorded instead of printing a zero.
+What it does keep is what each Assignment measured, taken off DSH's `tokenUsage` projection rather than off the Session
+log by hand. That projection folds the whole durable log into a running total, so the only honest reading of "what this
+launch cost" is the difference between the total when the launch started and the total when it ended. An Assignment that
+resumed a Session therefore counts only what the resume added, and one whose Session was rebuilt from nothing reports that
+the total went backwards instead of a negative cost. The reading lives in `src/app/tokens.ts` and is written by the
+Executor, not by the Engine: it is the Executor's observation of its own worker, not part of what an Assignment does.
+
+Two limits are part of the design, not gaps to be filled later:
+
+- **Only the worker is counted.** The main Session's assessments and the direct fallback judgement are model calls outside
+  the worker, and they are not in these numbers; the view says so in its `note` rather than estimating them.
+- **No price.** Tokens are what the provider reported, and no price is attached to them anywhere. A cost estimated here
+  would be a number nobody could check against a bill.
+
+Where a value could not be read - no projection, or a Session replaced mid-launch - the Assignment carries no number at
+all, and the view leaves it out of the token columns instead of counting it as zero. A cost nobody measured is not a cost
+of zero.
 
 ## 4. A finished Ticket's result waits for the person's next message, on purpose
 

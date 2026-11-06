@@ -189,6 +189,22 @@ The Sources answer that for a deleted Issue or a locked conversation on GitHub, 
 A reply to a review comment that no longer exists goes to the pull request's conversation instead.
 
 A dropped message keeps its record, with when and why it was dropped and the Ticket it was for, so it is never queued again; a dropped acknowledgement reads as dropped, not sent.
+
+### A message written again
+
+A message has a version, and writing it again with a newer one keeps its id and its receipt. What happens then depends on
+the Channel, not on the message. A Channel that got a reference back for what it wrote and can edit it does so, and
+the card that changes reads as one card rather than as a conversation of corrections: GitHub comments answer with an id
+and can be edited. A Channel that cannot edit - a DSH Session's history can only be appended to, and this deployment's
+Feishu Channel appends because a bot's own editing window is not something it can rely on - writes the newer version as a
+new line that says which version it is.
+
+A receipt that has not gone out is updated in place and its single delivery reads the new content, so a card rewritten
+before it was sent goes out once. A receipt that has gone out is recorded again as pending, with a new place in the queue
+so it waits behind the messages that came after it rather than in front of them. A version that is not newer than what was
+already recorded changes nothing, which is what keeps a retry from writing the same message twice, and a dropped receipt
+stays dropped: its conversation was found to be permanently unreachable and a newer version will not reach it either.
+
 ### Pause processing
 
 Stops dispatch, new Evals, Eval timeouts, Input delivery and replies; a launch already under way waits until processing resumes.

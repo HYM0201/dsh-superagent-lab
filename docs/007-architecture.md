@@ -324,7 +324,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
-| `src/app/usage.ts` | `usageView`: what the Tickets recorded about the work they caused, grouped by the provider and model that ran it and by kind, with wall time and outcomes; the store keeps no token counts and the view says so |
+| `src/app/usage.ts` | `usageView`: what the Tickets recorded about the work they caused, grouped by the provider and model that ran it and by kind, with wall time, tokens and outcomes; tokens are what each Assignment measured off its worker Session, so the main Session's assessments are not in them and no cost is estimated |
+| `src/app/tokens.ts` | `readTokens`, `tokensDelta` and `total`: DSH's `tokenUsage` projection read as a running total, and the difference one launch made in it; a replaced Session reports `replaced` rather than a negative cost |
 | `src/app/artifacts.ts` | `readArtifacts`: the `report.json` a worker leaves in its Ticket's directory, read when the Ticket ends so a report names files, commands and tests the host can check |
 | `src/app/github-write.ts` | `commentOnIssue`: one comment on an Issue or pull request under the deployment's account, found again by its marker so a retry reports a repeat instead of posting twice |
 | `src/app/store.ts` | The Store, and `Receipt`, a message of the outbox |
@@ -357,6 +358,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/views/text.ts` | The two forms of a view's text: `preview`, plain text on one line, and `markdown` without HTML; `plain` and `readable` |
 | `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links, and `ownersOf`, the owners of follow-ups as one request reads them |
 | `src/app/views/tickets.ts` | The Ticket lists by stage, a Ticket's page, the Mandate basis facts and the Executor's load |
+| `src/app/views/explain.ts` | `ticketExplain`: one screen for one Ticket — the message, what its Source did with it, what judged it with the Policy version, what each Assignment measured and how it ended, and what was written back; a layer nothing produced is absent rather than empty |
 | `src/app/views/threads.ts` | The Thread lists, a Thread's timeline, the search and the Decision list |
 | `src/app/views/sources.ts` | The Source status: each Source instance's state, its last day's counts, and what it filtered and dropped in that day |
 | `src/app/views/settings.ts` | The settings page's view: each block with its revision, each Source's settings with its kind's form, and the execution environment |
@@ -439,7 +441,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/plan-delivery.spec.ts` | A person's Input reaches every running item of a split Ticket, not only the first, and is recorded as exactly one delivery |
 | `tests/thread-queue.spec.ts` | A Thread's summary names what waits for Eval in arrival order, and leaves a Trigger it cannot read out rather than inventing a blank line |
 | `tests/schedule.spec.ts` | A scheduled entry fires once when its time arrives, not again in that occurrence, again the next day, only on a weekly entry's own weekdays, once per interval bucket, never when disabled or unbound, and names the same Trigger for the same occurrence |
-| `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and never implies token counts |
+| `tests/usage.spec.ts` | Usage sums assignments and wall time per provider and kind, counts a Ticket once per model, and leaves an Assignment that measured no tokens out of the token columns instead of counting it as zero |
+| `tests/tokens.spec.ts` | The worker Session's running total read off DSH's `tokenUsage` state — the buckets behind `totals`, never the bare client view — and the difference a launch made; a projection that is absent or replaced reports nothing rather than a cost of zero |
+| `tests/card-version.spec.ts` | A card written again with a newer version: the receipt's content is replaced while it waits, recorded again with a new queue position once it has been sent, kept at the end of the queue, and left dropped once dropped; and the `dsh` Channel writes the newer version instead of skipping it as already written |
+| `tests/explain.spec.ts` | One screen for one Ticket: the message, its disposition, the Decision with its Policy version, the Assignments with what each measured, and the receipts with their versions and references; a Ticket nothing produced a layer for shows only the layers it has, and an unknown id is not found |
 | `tests/decision-explain.spec.ts` | A Decision's own account: its reasons in words, the Policy version it ran under, the rules judged, and where an accepted Ticket's work went |
 | `tests/github-write.spec.ts` | A writeback comments with a marker, reports a repeat rather than posting twice, posts again when the marker is somebody else's, and refuses a bad number, empty or oversized text |
 | `tests/pack.spec.ts` | What `pnpm pack` ships: every file the shipped documents link to, the entry point its manifest names, and no sources or tests |

@@ -688,3 +688,22 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 判断方式：把 `Engine.evaluateDue()` 里那行调用注掉，`tests/plan-run.spec.ts` 的「fails an item whose worker never
 reports」立刻红；改回来就绿。**测试里的时钟必须是可推进的**（`now: () => clock` 然后改 `clock`），夹具固定时间戳
 加真实时钟只能得到「永远不过期」的假绿。
+
+## 54. 工单卡片再写一次，两个地方会静默吞掉它
+
+工单的卡片要更新（巡检恢复了、审查有结论了），同一个 `message.id` 带更大的 `version` 再写一次。这条链上曾有两处让它
+悄无声息地什么都不发生：
+
+- `receipts.add` 是 `INSERT OR IGNORE`。同一个 id 的第二版撞上主键，插不进去，但调用返回成功，outbox 里什么都没有。
+- `dsh` 通道按 `message.id` 去重：`AgentDelivery.holds()` 认为这条已经写进会话历史了，第二版的文本根本没进。
+
+也就是说，只改一处不够：一处让新版本没入库，另一处让新版本没进会话，两处都失败时表现完全一样——页面上那句「已更新」是假的。
+
+改法与判据：`add` 改成有语义的写入（未发就替换内容、已发就重新入队并保留 `ref`、dropped 不复活、版本没涨就什么都不做），
+dsh 通道的投递 key 用 `${id}#v${version}`。把 `add` 退回 `INSERT OR IGNORE`，`tests/card-version.spec.ts` 的
+「records a newer writing of what has been sent again as pending」与「puts a newer writing at the end of the queue」立刻红；
+把 dsh 的 key 退回 `message.id`，「is not skipped as already written」立刻红。
+
+顺带记一条同一个坑的第二处：`src/sources/github-channel.ts` 发评论时还是 `-f body=...`，正文里的换行会被 `cmd /s /c`
+截断，marker 一起被吃掉，于是幂等扫描永远找不到自己那条，同一条评论连发两次。§46 当时只修了 `src/app/github-write.ts`，
+通道这处漏了。现在正文一律走 `--input <file>`，新用例直接断言「没有任何一个参数字符串含换行」。
