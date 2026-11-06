@@ -220,6 +220,14 @@ describe('a reply lands in a stored Session that is not loaded', () => {
       agent: () => undefined, stored: async () => true }
     expect(await sendDsh(host as never, message)).toEqual({ status: 'sent' })
   })
+  it('reports waiting, not sent, for a reply to a stored Session it cannot write', async () => {
+    // This branch used to answer `sent` while writing nothing: the Outbox settled the receipt, so the result was lost
+    // with every trace of it saying it had been delivered. Nothing here can write — there is no agent — so the only
+    // honest answer is one that keeps the receipt pending and lets the Outbox try again once the person opens it.
+    const host = { delivery: { send: async () => { throw new Error('delivery must not run without an agent') } },
+      agent: () => undefined, stored: async () => true }
+    expect(await sendDsh(host as never, reply)).toEqual({ status: 'waiting' })
+  })
   it('reports gone only when the store holds no Session by that id', async () => {
     const host = { delivery: { send: async () => {} }, agent: () => undefined, stored: async () => false }
     expect(await sendDsh(host as never, message)).toEqual({ status: 'gone' })

@@ -53,9 +53,15 @@ const targetOf = (message: OutboundMessage): { sessionId: string; messageId: str
  * after a lost acknowledgement cannot duplicate the text.
  *
  * `gone` is answered only when the id names no stored Session at all, which is the one case a retry cannot fix. A
- * Session that is stored but not loaded right now is not gone: the store still holds it, so the reply is written to
- * that Session's log rather than dropped. This is why the check asks `stored` rather than `agent` — a person reading a
- * different tab leaves their Session unloaded, and calling that gone dropped every acknowledgement.
+ * Session that is stored but not loaded right now is not gone — the store still holds it — but it also cannot be
+ * written: this Channel writes through a live agent, and writing into the stored log behind the harness's back would
+ * mean fabricating Session events in a format only the harness may append. So a reply or a notice for such a Session
+ * answers `waiting`, which keeps its receipt pending and retries until the person opens it and an agent exists. This is
+ * why the check asks `stored` rather than `agent` — a person reading a different tab leaves their Session unloaded, and
+ * calling that gone dropped every acknowledgement.
+ *
+ * An acknowledgement is settled as `sent` in that state on purpose: it is the one kind never written, so there is
+ * nothing to wait for.
  * @param host - the delivery, the Session lookup and the store check.
  * @param message - the outgoing acknowledgement, reply, notice or result.
  */
@@ -75,8 +81,12 @@ export async function sendDsh(host: DshChannelHost, message: OutboundMessage): P
           version > 1 ? `(v${version}) ${message.text}` : message.text, 'queue', new AbortController().signal)
     return { status: 'sent' }
   }
-  // No loaded agent: the Session is still stored whenever a person has it and is merely not viewing it.
-  return (await host.stored(sessionId)) ? { status: 'sent' } : { status: 'gone' }
+  // No loaded agent: the Session is still stored whenever a person has it and is merely not viewing it. Nothing can
+  // write it here, so say so: `waiting` keeps the receipt pending and the Outbox retries, and the reply lands the moment
+  // an agent exists. Settling it as sent was the one silent loss on this path — measured: a stored reply whose Session
+  // never came back was recorded as delivered and never written, while the Channel's own comment claimed otherwise.
+  if (!(await host.stored(sessionId))) return { status: 'gone' }
+  return worthWriting(message) ? { status: 'waiting' } : { status: 'sent' }
 }
 
 /**

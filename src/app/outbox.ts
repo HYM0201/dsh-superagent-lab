@@ -46,7 +46,9 @@ export class Outbox implements OutboxPort {
     if (!sources.channelAllowed(receipt.channel)) { store.receipts.settle(receipt, 'channelIgnored'); return }
     // A permanently unreachable target (such as a recalled message or deleted Issue) settles as `channelGone` so its receipt prevents retries.
     const result = await sources.send(receipt, commands)
-    if (result.status === 'waiting') throw new Later('The Source is not installed')
+    // `waiting` means the Channel cannot write this message right now, for a reason a retry can fix: its Source is not
+    // installed, or its Session is stored but not loaded. Holding the receipt pending is what makes the retry happen.
+    if (result.status === 'waiting') throw new Later('The Channel cannot write this message yet')
     // The reference the Channel got back is kept on the receipt, so writing this message again edits what was written
     // instead of adding a second copy wherever the Channel allows editing.
     store.receipts.settle(receipt, result.status === 'gone' ? 'channelGone' : 'sent', result.status === 'sent' ? result.ref : undefined)
