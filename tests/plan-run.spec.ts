@@ -142,6 +142,45 @@ describe('a ticket that is split into a plan', () => {
     expect(ticket.ended?.reason).toBeUndefined()
   })
 
+  it('persists a subtask ending on the stored assignment with its reason and its own end time', () => {
+    // What a person reads back about a split round is the Assignment history, and a worker's own report is what ends
+    // one item. Writing that ending onto a copy taken before the Ticket was saved changes nothing that is stored: the
+    // Assignment stays `running` for ever, so the round looks like it is still working on an item it finished, and an
+    // item that failed loses the reason its worker gave.
+    let clock = at
+    const h = harness({ plan: { wanted: () => true, request: () => {} }, clock: () => clock })
+    const ticketId = h.accept('1', '先写大纲，再写正文，另外列个清单')
+    h.engine.planReady(ticketId, run([{ id: 'a' }, { id: 'b', depends: ['a'] }, { id: 'c' }]))
+    const started = (subtaskId: string) => h.subtaskStarts.find(([, item]) => item.subtask!.subtaskId === subtaskId)![1]
+
+    clock = '2026-11-05T00:07:00.000Z'
+    report(h.engine, ticketId, started('t1'), 'ready', '大纲写好了')
+    clock = '2026-11-05T00:12:00.000Z'
+    report(h.engine, ticketId, started('t3'), 'failed', '清单写不出来')
+
+    const ticket = h.repo.tickets.get(ticketId)!
+    const done = (subtaskId: string) => ticket.assignments.find(item => item.subtask?.subtaskId === subtaskId)!
+    // The item that finished says so, at the time its own report arrived.
+    expect([done('t1').state, done('t1').endedAt]).toEqual(['ended', '2026-11-05T00:07:00.000Z'])
+    // The item that failed keeps what its worker said, at its own time rather than the Ticket's.
+    expect([done('t3').state, done('t3').endedAt, done('t3').endedReason])
+      .toEqual(['ended', '2026-11-05T00:12:00.000Z', '清单写不出来'])
+    // The round is still working on the item between them, so nothing has overwritten these two yet.
+    expect(ticket.ended).toBeUndefined()
+
+    // And ending the Ticket fills in only what is missing: an item's own ending survives it.
+    clock = '2026-11-05T00:20:00.000Z'
+    report(h.engine, ticketId, started('t2'), 'ready', '正文写好了')
+    const ended = h.repo.tickets.get(ticketId)!
+    // One item failed, so the round ends saying so rather than claiming the work was done.
+    expect(ended.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
+    const after = (subtaskId: string) => ended.assignments.find(item => item.subtask?.subtaskId === subtaskId)!
+    expect([after('t1').endedAt, after('t3').endedAt, after('t3').endedReason])
+      .toEqual(['2026-11-05T00:07:00.000Z', '2026-11-05T00:12:00.000Z', '清单写不出来'])
+    // The item that was still running when the round ended gets the ending's time, having none of its own.
+    expect(after('t2').state).toBe('ended')
+  })
+
   it('keeps a sub-task running when its worker only reports progress', () => {
     const h = harness({ plan: { wanted: () => true, request: () => {} } })
     const ticketId = h.accept('1', '写三份周报')

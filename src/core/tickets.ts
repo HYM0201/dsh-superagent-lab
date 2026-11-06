@@ -214,14 +214,19 @@ export class Tickets extends EnginePart {
     const target = assignment.subtask
     const plan = ticket.plans?.find(item => item.id === target?.planId)
     if (!target || !plan) return
+    // The Assignment handed in is the caller's copy, which the caller saved before this call. Writing the ending onto
+    // that copy and saving the Ticket again would store a Ticket whose Assignments array still holds the copy taken
+    // before the report, so the item stays `running` for ever and a failed one loses its reason. The stored one is the
+    // one a reader sees, so the ending goes there.
+    const stored = ticket.assignments.find(item => item.id === assignment.id) ?? assignment
     // Only an ending ends the Assignment: a progress report leaves it running, so the same worker can report again.
     const ending = state === 'ready' || state === 'failed' || state === 'blocked' || state === 'dropped'
-    if (ending) { assignment.state = 'ended'; assignment.endedAt = at }
+    if (ending) { stored.state = 'ended'; stored.endedAt = at }
     if (state === 'ready') {
       finishSubtask(plan, target.subtaskId, { state, summary, at }, at)
     } else if (state === 'failed' || state === 'blocked' || state === 'dropped') {
       const reason = summary || `its worker reported ${state}`
-      assignment.endedReason = reason
+      stored.endedReason = reason
       failSubtask(plan, target.subtaskId, reason, at)
       blockDependents(plan, target.subtaskId, reason)
     } else {
@@ -741,7 +746,8 @@ export class Tickets extends EnginePart {
     // An end dated earlier, such as a PR's merge, does not move the ticket's last change back.
     ticket.ended = { at, by, outcome, ...why }; ticket.undelivered = []; ticket.updatedAt = this.now()
     delete ticket.attention; delete ticket.delivery; delete ticket.approval
-    // The Assignments the end stops end with it; the ticket's end says why.
+    // The Assignments the end stops end with it; the ticket's end says why. An Assignment that already ended keeps its
+    // own time and reason: an item that finished before the round did reports against its own clock, not this ending's.
     for (const assignment of stopping) { assignment.state = 'ended'; assignment.endedAt = at }
     // A running plan stops with the Ticket: its items are nobody's work any more, and leaving them "running" would describe
     // a round that no longer exists. The ending notice is the Ticket's own, so nothing is sent from here.
