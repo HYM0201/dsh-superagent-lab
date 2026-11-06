@@ -86,6 +86,9 @@ export class Engine {
     // A plan whose item went silent is the one kind of stall nothing else notices: the Ticket is open, no Eval is waiting,
     // and no message is coming.
     this.repo.atomic(() => { this.tickets.expirePlans() })
+    // A Ticket that was never split has no per-item deadline at all, so the same silence on its single worker is a stall
+    // only a clock can end.
+    this.repo.atomic(() => { this.tickets.expireSilentWorkers() })
   }
 
   // The main Session

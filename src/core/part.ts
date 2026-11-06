@@ -22,6 +22,15 @@ export interface EngineOptions {
   artifacts?: (ticket: Ticket) => WorkerArtifacts | undefined
   /** Whether this Ticket is split into sub-tasks, and who asks for the plan. Absent, every Ticket keeps one worker. */
   plan?: PlanSwitch
+  /**
+   * How long a Ticket's worker may go without a report before the host ends it and takes its slot back, in milliseconds.
+   *
+   * A split Ticket has a deadline per item; a Ticket running as one piece of work has none, and silence from it is
+   * indistinguishable from slow work until a clock says otherwise. Read for each sweep rather than once, so an operator
+   * who changes the timeout does not wait for a restart. Absent, or zero, nothing is ended for silence: the watchdog still
+   * calls such a Ticket `suspect`, which is advice for a person rather than an outcome.
+   */
+  silentWorkerMs?: () => number
   now?: () => string
   emit?: (event: DomainEvent) => void
 }

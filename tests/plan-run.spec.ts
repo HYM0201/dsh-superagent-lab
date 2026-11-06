@@ -32,17 +32,18 @@ const report = (engine: Engine, ticketId: string, assignment: Assignment, state:
   try { engine.assignmentStarted(ticketId, assignment.id) } catch { /* already running */ }
   return engine.report(ticketId, { state: state as never, summary }, { subtaskId: assignment.subtask!.subtaskId })
 }
-function harness({ plan, split = true, clock = () => at }: { plan?: PlanSwitch; split?: boolean; clock?: () => string } = {}) {
+function harness({ plan, split = true, clock = () => at, silentMs }: { plan?: PlanSwitch; split?: boolean; clock?: () => string; silentMs?: number } = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
   const requests: Candidate[] = []
   const assessor: Assessor = { request: vi.fn((candidate: Candidate) => { requests.push(candidate) }), release: vi.fn() }
   const starts: [Ticket, Assignment][] = []
   const subtaskStarts: [Ticket, Assignment][] = []
+  const stops: [Ticket, Assignment][] = []
   const executor: Executor = {
     start: vi.fn((ticket: Ticket, assignment: Assignment) => { starts.push([ticket, assignment]) }),
     ...split ? { startSubtask: vi.fn((ticket: Ticket, assignment: Assignment) => { subtaskStarts.push([ticket, assignment]) }) } : {},
-    deliver: vi.fn(), stop: vi.fn(),
+    deliver: vi.fn(), stop: vi.fn((ticket: Ticket, assignment: Assignment) => { stops.push([ticket, assignment]) }),
   }
   const policy: Policy = {
     get version() { return 'v1' }, get paused() { return false }, evalTimeoutMs: 60_000,
@@ -58,6 +59,7 @@ function harness({ plan, split = true, clock = () => at }: { plan?: PlanSwitch; 
   const engine = new Engine({
     repo, scope, policy: () => policy, assessor, executor, outbox: queued,
     ...plan ? { plan } : {},
+    ...silentMs === undefined ? {} : { silentWorkerMs: () => silentMs },
     now: clock,
   })
   const accept = (id: string, text: string): string => {
@@ -69,7 +71,7 @@ function harness({ plan, split = true, clock = () => at }: { plan?: PlanSwitch; 
     } as never)
     return decision.ticketId!
   }
-  return { engine, repo, outbox, starts, subtaskStarts, accept }
+  return { engine, repo, outbox, starts, subtaskStarts, stops, accept }
 }
 
 describe('a ticket that is split into a plan', () => {
@@ -130,6 +132,52 @@ describe('a ticket that is split into a plan', () => {
     expect(ticket.plans![0]!.subtasks.map(task => task.state)).toEqual(['failed', 'failed'])
     expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
     expect(ticket.ended?.reason).toContain('0/2 done')
+  })
+
+  it('frees the worker slot when a sub-task times out, instead of only marking the item failed', () => {
+    // Failing the item settles the round, but the Assignment and its Session outlive that: until something stops them the
+    // executor still counts the Session as running and holds one of the few slots a worker may occupy, so a Ticket that
+    // lost one item can starve the ones behind it.
+    let clock = at
+    const h = harness({ plan: { wanted: () => true, request: () => {} }, clock: () => clock })
+    const ticketId = h.accept('1', '写两份')
+    const plan = run([{ id: 'a' }])
+    plan.limits = { maxSubtasks: 6, subtaskTimeoutMs: 1, totalTimeoutMs: 10 ** 9 }
+    h.engine.planReady(ticketId, plan)
+    const started = h.subtaskStarts[0]![1]
+    // The executor says the item started, which is what makes its Assignment the one holding a worker slot.
+    h.engine.assignmentStarted(ticketId, started.id)
+    clock = '2026-11-05T00:00:05.000Z'
+    h.engine.evaluateDue()
+
+    const stored = h.repo.tickets.get(ticketId)!.assignments.find(item => item.id === started.id)!
+    expect([stored.state, stored.endedAt, stored.endedReason])
+      .toEqual(['ended', '2026-11-05T00:00:05.000Z', 'its worker did not report in time'])
+    // The worker is released through the port that already knows how: the same call a Ticket ending makes.
+    expect(h.stops.map(([, assignment]) => assignment.id)).toContain(started.id)
+  })
+
+  it('stops a single worker that went silent for its deadline, rather than leaving the ticket open for ever', () => {
+    // A Ticket that is never split has no per-item deadline: the watchdog calls it `suspect` and says so, but a diagnosis
+    // is advice for a person and the slot stays taken until somebody reads it. Measured, a worker that stopped answering
+    // left its Ticket open with one of three slots held, and nothing but a restart would have released it.
+    let clock = at
+    const h = harness({ clock: () => clock, silentMs: 1_200_000 })
+    const ticketId = h.accept('1', '写一次周报')
+    const assignment = h.starts[0]![1]
+    h.engine.assignmentStarted(ticketId, assignment.id)
+
+    // Well inside the deadline: silence is still indistinguishable from slow work.
+    clock = '2026-11-05T00:10:00.000Z'
+    h.engine.evaluateDue()
+    expect(h.repo.tickets.get(ticketId)!.ended).toBeUndefined()
+
+    clock = '2026-11-05T00:21:00.000Z'
+    h.engine.evaluateDue()
+    const ticket = h.repo.tickets.get(ticketId)!
+    expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped' })
+    expect(ticket.ended?.reason).toContain('did not report in time')
+    expect(h.stops.map(([, item]) => item.id)).toEqual([assignment.id])
   })
 
   it('ends the ticket as completed once every item is done', () => {

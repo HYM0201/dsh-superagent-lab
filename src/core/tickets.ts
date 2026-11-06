@@ -26,6 +26,11 @@ export function destructive(text: string): string | undefined {
 }
 
 const sameChannel = (a: ChannelRef, b: ChannelRef): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** A timestamp in milliseconds; one that cannot be read is read as "long ago", so a broken record still expires. */
+const moment = (value: string | undefined): number => {
+  const ms = value === undefined ? Number.NaN : Date.parse(value)
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY
+}
 /** Whether an Input is a message no person wrote, such as CI's, a bot's, or the main Session's note. */
 export const automatic = (input: TicketInput | undefined): boolean => input?.kind === 'note' || (input?.kind === 'trigger' && !input.human)
 /**
@@ -274,21 +279,79 @@ export class Tickets extends EnginePart {
       // A plan stamped later than the clock means the two disagree, not that a round is over: leave it to the round itself.
       if (Date.parse(plan.createdAt) > Date.parse(at)) continue
       let changed = false
+      const released: Assignment[] = []
       for (const task of [...plan.subtasks]) {
         if (task.state !== 'running' || !subtaskExpired(plan, task, at)) continue
         const why = 'its worker did not report in time'
         failSubtask(plan, task.id, why, at)
         blockDependents(plan, task.id, why)
+        const assignment = this.runningItem(ticket, task)
+        if (assignment) {
+          assignment.state = 'ended'
+          assignment.endedAt = at
+          assignment.endedReason = why
+          released.push(assignment)
+        }
         changed = true
       }
       if (planExpired(plan, at) && !settledPlan(plan)) {
-        for (const task of plan.subtasks) if (task.state === 'waiting' || task.state === 'running') failSubtask(plan, task.id, 'the round ran past its deadline', at)
+        for (const task of plan.subtasks) {
+          if (task.state !== 'waiting' && task.state !== 'running') continue
+          const why = 'the round ran past its deadline'
+          failSubtask(plan, task.id, why, at)
+          const assignment = this.runningItem(ticket, task)
+          if (assignment) {
+            assignment.state = 'ended'
+            assignment.endedAt = at
+            assignment.endedReason = why
+            released.push(assignment)
+          }
+        }
         changed = true
       }
       if (!changed) continue
       plan.updatedAt = at
       this.repo.tickets.save(ticket)
       this.pumpPlan(ticket, at)
+      // An item that failed is not an item that stopped. The report settles the round, but the Session behind it is still
+      // counted as running and still holds one of the few worker slots, so the next Ticket queues behind work nobody is
+      // doing. `end()` releases what it ends; an item the clock ended has to be released the same way.
+      const stored = this.require(ticket.id)
+      for (const assignment of released) this.options.executor.stop(stored, assignment, assignment.endedReason ?? 'its worker did not report in time')
+      expired.push(ticket.id)
+    }
+    return expired
+  }
+  /** The Assignment a running sub-task of `plan` occupies, which the clock may have to end on its behalf. */
+  private runningItem(ticket: Ticket, task: Subtask): Assignment | undefined {
+    return ticket.assignments.find(item => item.subtask?.subtaskId === task.id && item.state === 'running')
+  }
+  /**
+   * Ends the single worker of a Ticket that went silent, and releases it.
+   *
+   * A split round has its own deadlines per item; a Ticket that was never split has none, so a worker that stops answering
+   * leaves it open for ever: the watchdog calls it `suspect` and says so, but a diagnosis is advice for a person and the
+   * slot stays taken until someone reads the notice. `silentWorkerMs` is how long silence is allowed to last.
+   */
+  expireSilentWorkers(at = this.now(), timeoutMs = this.options.silentWorkerMs?.()): string[] {
+    if (timeoutMs === undefined || timeoutMs <= 0) return []
+    const expired: string[] = []
+    for (const ticket of this.repo.tickets.open()) {
+      if (this.runningPlan(ticket)) continue
+      const assignment = runningAssignment(ticket)
+      if (!assignment) continue
+      // A worker that asked for a person is not silent, it is waiting; its report is the answer somebody still owes.
+      if (waitsForPerson(ticket)) continue
+      // A record whose times cannot be read is read as long silent, so it expires rather than living for ever.
+      const last = Math.max(moment(assignment.startedAt ?? assignment.createdAt), moment(readUntil(ticket)))
+      if (moment(at) - last < timeoutMs) continue
+      const why = 'its worker did not report in time'
+      assignment.state = 'ended'
+      assignment.endedAt = at
+      assignment.endedReason = why
+      this.repo.tickets.save(ticket)
+      this.end(ticket.id, 'executor', 'dropped', at, why)
+      this.options.executor.stop(this.require(ticket.id), assignment, why)
       expired.push(ticket.id)
     }
     return expired

@@ -232,6 +232,9 @@ export class Runtime extends Service implements SourceHost {
             setTimeout(() => void this.planTicket(ticket, ticketId), 0)
           }
         },
+        // A Ticket that is never split has no per-item deadline, so its single worker needs one from the same place the
+        // split items get theirs: the operator's sub-task timeout. A silent worker is ended there and its slot freed.
+        silentWorkerMs: () => store.settings().executor.plan.subtaskTimeoutSeconds * 1_000,
         prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           // Notify the main Session only about domain events it did not initiate itself.
           const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
