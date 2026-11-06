@@ -33,11 +33,14 @@ export interface AssessRule {
 const ASSESS_MAX_TOKENS = 1500
 
 /**
- * How long one judgement may take, both attempts included.
+ * The longest one judgement may take, both attempts included.
  *
  * A configured evaluation model can spend tens of seconds on its first token, and a request that names several files
  * asks for a longer answer than a one-line one. A budget sized for a fast model turns every heavy request into a
  * silent timeout, which reads as "the plugin ignored me" rather than "the judgement was slow".
+ *
+ * This is a ceiling, not the budget: the Eval's own deadline bounds the call first (`MasterAssessor.remaining`), because
+ * an answer that arrives after it names an Eval that has already been requeued and is dropped however good it was.
  */
 export const JUDGE_MS = 240_000
 

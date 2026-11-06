@@ -138,11 +138,31 @@ export class MasterAssessor implements Assessor {
   }
   /** How long the main Session gets with the card before the fallback decides instead. */
   static readonly FALLBACK_MS = 45_000
+  /**
+   * What is left of `evalId`'s own deadline, or `undefined` when the Eval no longer holds the Trigger.
+   *
+   * Three numbers were sized independently: the Session's window (`FALLBACK_MS`), the judgement's budget (`JUDGE_MS`)
+   * and the Eval's deadline (`eval.timeoutSeconds`). A judgement slower than the remainder was then certain to lose —
+   * the Eval expired, its Triggers went back into the queue under a new evalId, and the answer that finally arrived was
+   * dropped for naming an Eval that no longer existed, while the call itself ran on for its own four minutes.
+   */
+  private remaining(evalId: string, triggerId: string): number | undefined {
+    const candidate = this.host.engine.candidate(triggerId)
+    if (candidate?.evalId !== evalId) return undefined
+    const deadline = candidate.thread.evaluating?.deadline
+    if (deadline === undefined) return undefined
+    const left = Date.parse(deadline) - Date.now()
+    return Number.isFinite(left) ? Math.max(0, left) : undefined
+  }
   /** Starts, or restarts, the fallback deadline for `evalId`; does nothing when no fallback is configured. */
   private arm(evalId: string, triggerId: string): void {
     if (!this.host.judge) return
     this.disarm(evalId)
-    const timer = setTimeout(() => { void this.fallback(evalId, triggerId) }, MasterAssessor.FALLBACK_MS)
+    // The Session may never get more than the Eval has left: waiting past the deadline asks for an answer nobody reads.
+    const left = this.remaining(evalId, triggerId)
+    const wait = left === undefined ? MasterAssessor.FALLBACK_MS : Math.min(MasterAssessor.FALLBACK_MS, left)
+    if (wait <= 0) return
+    const timer = setTimeout(() => { void this.fallback(evalId, triggerId) }, wait)
     ;(timer as { unref?: () => void }).unref?.()
     this.timers.set(evalId, timer)
   }
@@ -156,6 +176,9 @@ export class MasterAssessor implements Assessor {
   /**
    * Decides an Eval the main Session has not answered, using the configured judgement call.
    *
+   * The call is bounded by what is left of the Eval's own deadline, not by a budget of its own: an answer that arrives
+   * after the deadline names an Eval that has already been requeued, so it would be dropped however good it was.
+   *
    * A failure here is silent on purpose: the Session may still answer, and its deadline still ends the Eval. What this
    * must not do is decide twice — the Eval is re-read before the outcome is recorded, so a late Session answer wins.
    */
@@ -163,18 +186,37 @@ export class MasterAssessor implements Assessor {
     this.timers.delete(evalId)
     const judge = this.host.judge
     if (!judge) return
+    const bounded = new AbortController()
+    const stop = () => bounded.abort(this.controller.signal.reason)
+    if (this.controller.signal.aborted) stop()
+    else this.controller.signal.addEventListener('abort', stop, { once: true })
+    const left = this.remaining(evalId, triggerId)
+    // A timer rather than `AbortSignal.timeout`: this one has to move with the clock the Eval's own deadline reads.
+    const deadline = left === undefined ? undefined : setTimeout(() => {
+      bounded.abort(new Error('The evaluation deadline passed before the judgement answered'))
+    }, left)
     try {
       // Inside the try: a timer can outlive the store it was armed against, and a rejection here would surface as an
       // unhandled one in whatever process the timer happened to fire in.
       const candidate = this.host.engine.candidate(triggerId)
       if (candidate?.evalId !== evalId) return
-      const result = await judge(candidate, this.controller.signal)
+      const result = await judge(candidate, bounded.signal)
       if (this.host.engine.candidate(triggerId)?.evalId !== evalId) return
       await this.record(triggerId, result)
     } catch (error) {
+      // A judgement cut off by the deadline says so: it is the case that used to look like a fallback that never ran,
+      // because the call kept going for minutes after the Eval it served had been requeued.
+      if (bounded.signal.aborted && !this.controller.signal.aborted) {
+        console.warn('[dsh-superagent] the judgement call was stopped at the Eval deadline; the Session may still answer',
+          error instanceof Error ? error.message : String(error))
+        return
+      }
       // Left to the Session and to the Eval's own deadline, but never silently: a fallback that fails on every Eval looks
       // exactly like one that was never configured, and that is how it went unnoticed for a night.
       console.error('[dsh-superagent] the judgement call failed; the Eval is left to its own deadline', error)
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline)
+      this.controller.signal.removeEventListener('abort', stop)
     }
   }
   /** Whether `evalId` is still the active evaluation for `trigger`. */

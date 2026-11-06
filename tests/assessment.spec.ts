@@ -13,7 +13,7 @@ import { SourceRegistry } from '../src/sources/registry.ts'
 
 /** Assessor fixture backed by in-memory repositories and fake GitHub Issue and file reads. */
 function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.from({ length: 5 }, (_, i) => `comment ${i}`),
-  threadContext?: AssessorHost['threadContext'], judge?: AssessorHost['judge']) {
+  threadContext?: AssessorHost['threadContext'], judge?: AssessorHost['judge'], evalTimeoutMs = 600_000) {
   const comments = bodies.map((body, i) => ({ id: i, html_url: `https://github.com/acme/widgets/issues/1#c${i}`,
     user: { login: 'bob' }, created_at: '2026-09-09T00:00:00Z', body }))
   const gate = { issue: undefined as Promise<void> | undefined }
@@ -43,7 +43,7 @@ function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.fr
     ...(judge ? { judge } : {}),
   }
   const assessor = new MasterAssessor(host)
-  const policy: Policy = { version: 'v1', paused: false, evalTimeoutMs: 600_000, gate: () => ({ admissible: true, strength, basis: { via: 'followup' } }),
+  const policy: Policy = { version: 'v1', paused: false, evalTimeoutMs, gate: () => ({ admissible: true, strength, basis: { via: 'followup' } }),
     revalidate: () => true, admitsInferred: rules => rules.length > 0 }
   const executor: Executor = { start: async () => {}, deliver: async () => {}, stop: async () => {} }
   const scope = { scope: () => ({ listened: true as const, observed: true }) }
@@ -229,6 +229,49 @@ it('decides an explicit request too, because no Session is there to route it', a
     expect(judge).toHaveBeenCalledTimes(1)
     expect(s.engine.candidate('issue-1')).toBeUndefined()
     expect(s.repo.tickets.list()).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('bounds a judgement by the Eval deadline, and keeps one that comes back inside it', async () => {
+  // The three numbers were set independently: the Session's window (45s), the judgement's own budget (240s), and the
+  // Eval's deadline (120s by default). A judgement slower than the remainder was then certain to lose: the Eval expired
+  // first, its Trigger went back into the queue under a new evalId, and the answer that finally arrived was dropped
+  // because `candidate(triggerId).evalId` no longer matched — while the call itself kept running for four minutes.
+  vi.useFakeTimers()
+  try {
+    const answer = { decision: 'ignore' as const,
+      rule_assessments: [{ rule_id: 'task', matched: false, reason: 'plain chat' },
+        { rule_id: 'maintenance', matched: false, reason: 'plain chat' }],
+      direction: { implementation_requested: false, target_basis: 'undetermined' as const, requires_design_decision: false,
+        evidence: 'plain chat' },
+      title: 'nothing', scope: 'none', reason: 'plain chat' }
+    // A judgement that never answers is cut off when the Eval expires, rather than outliving it.
+    let seen: AbortSignal | undefined
+    const stalled = vi.fn(((candidate: unknown, signal: AbortSignal) => {
+      seen = signal
+      return new Promise<never>(() => {})
+    }) as NonNullable<AssessorHost['judge']>)
+    const s = setup('inferred', undefined, undefined, stalled, 120_000)
+    s.engine.receive(issue(1))
+    s.engine.evaluateDue()
+    await vi.advanceTimersByTimeAsync(MasterAssessor.FALLBACK_MS + 1000)
+    expect(stalled).toHaveBeenCalledTimes(1)
+    expect(seen!.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(seen!.aborted).toBe(true)
+    // A judgement that answers inside the deadline is adopted: the Eval is decided, not dropped as late.
+    const prompt = vi.fn(((candidate: unknown, signal: AbortSignal) => new Promise(resolve => {
+      const timer = setTimeout(() => resolve(AssessmentSchema.parse(answer)), 60_000)
+      signal.addEventListener('abort', () => { clearTimeout(timer); resolve(new Promise<never>(() => {})) }, { once: true })
+    })) as NonNullable<AssessorHost['judge']>)
+    const answered = setup('inferred', undefined, undefined, prompt, 120_000)
+    answered.engine.receive(issue(2))
+    answered.engine.evaluateDue()
+    await vi.advanceTimersByTimeAsync(MasterAssessor.FALLBACK_MS + 60_000)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(answered.repo.decisions.byThread('github:2')).toEqual([expect.objectContaining({ kind: 'ignore' })])
   } finally {
     vi.useRealTimers()
   }

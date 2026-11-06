@@ -669,6 +669,12 @@ notice（id `notice:<ticket>:skipped`）列出这些事项，提示说「继续�
 
 改法：判定预算写成 `JUDGE_MS = 240_000`（`src/app/assess-model.ts`），失败写 `judge.log`。它是给「模型很慢」留的余量，不是修一个已被证实的静默超时。
 
+**后续（2026-11-06 六域审计）**：这三个数各写各的——会话窗口 45 秒、判定预算 240 秒、Eval 期限 120 秒（`eval.timeoutSeconds`）——于是「慢但成功」的判定注定输：Eval 先过期，Trigger 以新的 `evalId` 重新入队，判定回来时 `candidate(triggerId).evalId` 已经不同，`src/app/assessment.ts` 原来那行活性校验把它丢掉，而调用本身还要跑满四分钟。上面表里 115 秒那行当时能 accept，是因为 Eval 期限配得比默认长。
+
+现在的界线：`JUDGE_MS` 只是上限，真正约束调用的是 `MasterAssessor.remaining(evalId, triggerId)`——Eval 自己期限的剩余量；`arm()` 也用 `min(FALLBACK_MS, 剩余)`，会话窗口不会超过 Eval 的命。判定被期限截断时写 `console.warn`（不是 `console.error`），因为「被期限收口」和「调用失败」在日志里必须能分开。判据在 `tests/assessment.spec.ts` 的 `bounds a judgement by the Eval deadline, and keeps one that comes back inside it`：把 `fallback` 里那个 `setTimeout(bounded.abort, left)` 去掉，第一条断言立刻红；把 `remaining` 改成恒返回 `undefined`，第二条（60 秒返回的有效判定被采纳）红。
+
+判断方式：一个「判定明明成功却没决策」的现场，先比 `decision` 表里该 trigger 的记录数与 `judge.log` 的行数——日志有、决策没有，就是回得比 Eval 晚；两个都没有，才是调用没发出。
+
 判断方式：判定有没有发生，只认 `decision` 表里那条记录的时间戳，不要用「我看了五分钟没动静」代替它；比较两条请求的快慢之前，先把两条时间戳都取出来。
 ## 53. 计划里的一项沉默，就是永久等待：没人会发现，除非时钟发现
 
