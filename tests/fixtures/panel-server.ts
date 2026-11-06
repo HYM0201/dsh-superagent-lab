@@ -93,6 +93,8 @@ export interface PanelServer {
   threads: ThreadRow[]
   threadPages: (key: string, query: { before?: string; around?: string }) => ThreadPageView | undefined
   person: TicketRow[]; search: Pick<ApiResponse<'GET search'>, 'items' | 'threads'>; history: HistoryView
+  /** What the Tickets recorded, as a deployment that has run some would answer; a case may replace it. */
+  usage: ApiResponse<'GET usage'>
   requests: { path: string; method: string; body?: unknown }[]
   /** Requests with undeclared query params or invalid body presence; asserted empty after each test. */
   misuse: string[]
@@ -254,6 +256,14 @@ function initial(): PanelServer {
   const defaults = { revision: 0, previousRevision: null, savedAt: '', source: 'defaults' }
   return {
     health: {}, down: false, pending: 0, opened: [], requests: [], misuse: [], queued: new Set(), dropped: [], failing: [],
+    // A deployment that has run work: what the overview's lifetime figures read from.
+    usage: { recorded: { tokens: false, note: '' },
+      totals: { tickets: 30, assignments: 96, timeMs: 28_078_846, completed: 74, failed: 13 },
+      tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, providers: [], recent: [],
+      kinds: [{ kind: 'ops', tickets: 23, timeMs: 0, tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        { kind: 'writer', tickets: 4, timeMs: 0, tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        { kind: 'code', tickets: 2, timeMs: 0, tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        { kind: 'research', tickets: 1, timeMs: 0, tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }] },
     setup: { machine: MACHINE, problem: null, feishuProblem: null,
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },
@@ -299,9 +309,7 @@ const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET state': { answer: stateView },
   'GET overview': { answer: overviewView },
-  'GET usage': { answer: () => ({ recorded: { tokens: false, note: 'no token counts' },
-    totals: { tickets: 0, assignments: 0, timeMs: 0, completed: 0, failed: 0 }, providers: [], kinds: [], recent: [],
-    tokens: { uncachedInput: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }) },
+  'GET usage': { answer: () => server.usage },
   'GET search': { query: ['q'], answer: async ({ query }) => {
     const q = query.q ?? ''
     await server.searching?.(q)

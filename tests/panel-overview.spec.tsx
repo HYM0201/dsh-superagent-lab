@@ -11,7 +11,7 @@ it('leads the overview with the pending Tickets, then problems, the last day and
   expect(tab(zh['tab.overview']).getAttribute('aria-selected')).toBe('true')
   expect(all('[role="tab"]').map(tab => tab.textContent)).toEqual(['概览', '来源', '触发', '评估', '执行', '设置'])
   // The two cards sit side by side above the funnel, so their titles are the tile heads and the rest stay Section titles.
-  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual(['待处理工单2', '执行器详情 ›'])
+  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual(['待处理工单2', '执行器详情 ›', '累计', '按任务类型详情 ›'])
   expect(all('.dt-section-title').map(title => title.textContent)).toEqual(['系统问题2', '过去 24 小时详情 ›'])
   expect(all('.dt-cards .dt-ticket-stage').map(item => item.textContent)).toEqual(['待回答', '待处理失败'])
   expect(all('.dt-cards .dt-att-what').map(item => item.textContent)).toEqual(['飞书 来源异常', '评估未完成：这个文案好奇怪'])
@@ -129,7 +129,8 @@ it('words a refused retry in the interface language by its code', async () => {
 
 it('shows the overview in English', async () => {
   await mount(en)
-  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual([`${en.pendingTickets}2`, `${en['term.executor']}${en.details}`])
+  expect(all('.dt-tile-head').map(head => head.textContent)).toEqual([`${en.pendingTickets}2`, `${en['term.executor']}${en.details}`,
+    en.lifetimeTitle, `${en.byKindTitle}${en.details}`])
   expect(all('.dt-section-title').map(title => title.textContent)).toEqual([`${en.problems}2`, `${en.lastDay}${en.details}`])
   expect(all('.dt-cards .dt-ticket-stage').map(item => item.textContent)).toEqual([en['stage.answer'], en['stage.failed']])
   expect(all('.dt-stat-label').map(label => label.textContent)).toEqual([en.executingLabel, en.queuedLabel, en.idleLabel,
@@ -232,4 +233,33 @@ it('offers the Sources page when nothing waits for a person, and when nothing ha
   expect([...(pending?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([zh.actionOpenSources])
   await click(zh.actionOpenSources)
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['settingsGroup.source'])
+})
+
+
+// What the deployment has done over its whole life, from the usage answer the same poll reads.
+it('shows the lifetime figures and how the work divides by kind, not only the last day', async () => {
+  await mount()
+  // Four figures a person judges the automation by: how many Tickets, how many launches, how long it worked, and how
+  // many of the ended ones completed.
+  expect(all('.dt-kpi-value').map(value => value.textContent)).toEqual(['30', '96', '7h 48m', '74 / 87'])
+  expect(all('.dt-kpi-label').map(label => label.textContent))
+    .toEqual([zh.lifetimeTickets, zh.lifetimeAssignments, zh.lifetimeWorked, zh.lifetimeOutcome])
+  // Completed out of ended, so a healthy deployment reads as healthy; a ratio of Tickets would count still-open work as
+  // unfinished business rather than as work in progress.
+  expect(all('.dt-kpi').map(kpi => kpi.getAttribute('data-tone'))).toEqual(['neutral', 'neutral', 'neutral', 'success'])
+  // The kinds, largest first, each with its share against the largest one.
+  expect(all('.dt-kind-label').map(label => label.textContent))
+    .toEqual([zh["taskKind.ops"], zh["taskKind.writer"], zh["taskKind.code"], zh["taskKind.research"]])
+  expect(all('.dt-kind-value').map(value => value.textContent)).toEqual(['23', '4', '2', '1'])
+  expect(all('.dt-kind-fill').map(fill => (fill as HTMLElement).style.width)).toEqual(['100%', '17%', '9%', '4%'])
+})
+
+// A deployment that has never run a Ticket has nothing to show there, and a row of zeros would look like a measurement.
+it('leaves the lifetime figures out entirely when no Ticket has ever run', async () => {
+  server.usage = { ...server.usage, totals: { tickets: 0, assignments: 0, timeMs: 0, completed: 0, failed: 0 }, kinds: [] }
+  await remount()
+  expect(all('.dt-kpi')).toEqual([])
+  expect(all('.dt-kind')).toEqual([])
+  // The rest of the page still reads: only the two blocks that need that history are gone.
+  expect(all('.dt-slot').length).toBeGreaterThan(0)
 })

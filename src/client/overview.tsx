@@ -5,6 +5,7 @@ import { Button, Icon } from './controls.tsx'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { setupPage, settingsRoute, type Route } from './route.ts'
 import { TicketLine } from './rows.tsx'
+import type { DshSuperagentKey } from './locales.ts'
 import { healthText, localized, reasonLabel, valueLabel, readableMarkers } from './text.ts'
 import { CheckSetupButton, ConfirmButton, Hint, LoadState, Section, SetupMessage } from './widgets.tsx'
 
@@ -47,6 +48,56 @@ export function overviewRatios(flow: OverviewFlow) {
     ratios: { received: ratio(received), filtered: ratio(filtered), judged: ratio(judged), accepted: ratio(accepted),
       dropped: ratio(dropped) } }
 }
+
+/** A span of wall time as hours and minutes, the way a person reads a total rather than a millisecond count. */
+const span = (ms: number): string => {
+  const minutes = Math.round(ms / 60_000)
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+/** The kinds a Ticket can be, matching the locale keys that name them. */
+export type TaskKind = 'code' | 'writer' | 'research' | 'ops'
+/** What the Tickets recorded over their whole life, and how that work divides by kind. */
+export interface LifetimeView {
+  /** No Ticket has ever run, so the page says so rather than showing a row of zeros. */
+  empty: boolean
+  /** One figure per thing a person judges the automation by. */
+  kpis: { label: DshSuperagentKey; value: string; tone: 'neutral' | 'success' | 'error' }[]
+  /** Each kind with its Ticket count and its share of them all, largest first. */
+  kinds: { kind: TaskKind; tickets: number; ratio: number }[]
+}
+
+/**
+ * Reads the usage answer as lifetime totals.
+ *
+ * A completion rate is completed over completed plus failed: a Ticket still open is neither, and counting it as a
+ * failure would make a healthy deployment look broken. Kinds with no Tickets are left out, since a kind nobody used is
+ * not a kind that did nothing.
+ */
+export function usageTotals(usage: { totals?: Partial<Record<'tickets' | 'assignments' | 'timeMs' | 'completed' | 'failed', number>>
+  kinds?: { kind?: string; tickets?: number }[] } | undefined): LifetimeView {
+  const tickets = count(usage?.totals?.tickets), assignments = count(usage?.totals?.assignments)
+  const timeMs = count(usage?.totals?.timeMs), completed = count(usage?.totals?.completed), failed = count(usage?.totals?.failed)
+  if (tickets === 0) return { empty: true, kpis: [], kinds: [] }
+  const judged = completed + failed
+  const kpis: LifetimeView['kpis'] = [
+    { label: 'lifetimeTickets', value: String(tickets), tone: 'neutral' },
+    { label: 'lifetimeAssignments', value: String(assignments), tone: 'neutral' },
+    { label: 'lifetimeWorked', value: span(timeMs), tone: 'neutral' },
+    // The rate says nothing when nothing ended yet, so it reads as the plain counts instead of a made-up percentage.
+    { label: 'lifetimeOutcome', value: `${completed} / ${judged}`, tone: judged ? completed > failed ? 'success' : 'error' : 'neutral' },
+  ]
+  // Only the kinds this page can name: a kind a deployment never used, or one added later, is left out rather than shown
+  // under a label nobody wrote.
+  const known: TaskKind[] = ['ops', 'code', 'writer', 'research']
+  const listed = (usage?.kinds ?? []).flatMap(item => known.includes(item.kind as TaskKind)
+    ? [{ kind: item.kind as TaskKind, tickets: count(item.tickets) }] : [])
+    .filter(item => item.tickets > 0).sort((a, b) => b.tickets - a.tickets)
+  const most = Math.max(0, ...listed.map(item => item.tickets), 1)
+  return { empty: false, kpis,
+    kinds: listed.map(item => ({ ...item, ratio: Math.round(item.tickets / most * 100) })) }
+}
+
 
 function ProblemLine({ problem, onChanged }: { problem: Problem; onChanged: () => Promise<void> }) {
   const { t, call, navigate } = usePanel()
@@ -102,6 +153,9 @@ export function OverviewPage() {
   const { t, call, navigate } = usePanel()
   const { setup } = usePanelData()
   const { data, error, reload } = usePoll(() => call('GET overview'), [])
+  // What the Tickets recorded over their whole life: the same poll reads it, so a page that shows only the last day
+  // does not hide everything the deployment has ever done.
+  const { data: usage } = usePoll(() => call('GET usage'), [])
   if (!data) return <LoadState error={error} loading />
   const stat = (label: string, value: ReactNode, route?: Route) => <span className="dt-stat">
     <span className="dt-stat-label">{label}</span>
@@ -115,6 +169,7 @@ export function OverviewPage() {
     onClick={goSources}>{t('actionOpenSources')}</Button>
   const flow = overviewRatios(data.flow)
   const slots = overviewSlots(data.executor)
+  const lifetime = usageTotals(usage)
   // The bar is drawn beside the count it stands for and carries no text of its own: the number is the readable form.
   const funnelRow = (stage: string, label: string, value: number, ratio: number, route?: Route) => <div
     className="dt-funnel-row" data-stage={stage} key={stage}>
@@ -151,6 +206,33 @@ export function OverviewPage() {
         </div>
       </section>
     </div>
+    {/* The life of the deployment, not the last day: one figure per kind of thing a person judges the automation by. */}
+    {lifetime.empty ? null : <section className="dt-tile">
+      <h2 className="dt-tile-head"><span className="dt-section-name">{t('lifetimeTitle')}</span></h2>
+      <div className="dt-tile-body">
+        <div className="dt-kpis">
+          {lifetime.kpis.map(kpi => <div className="dt-kpi" data-tone={kpi.tone} key={kpi.label}>
+            <span className="dt-kpi-value">{kpi.value}</span>
+            <span className="dt-kpi-label">{t(kpi.label)}</span>
+          </div>)}
+        </div>
+      </div>
+    </section>}
+    {/* How the work divides by kind, so a deployment's shape is visible and not only its total. */}
+    {lifetime.kinds.length === 0 ? null : <section className="dt-tile">
+      <h2 className="dt-tile-head"><span className="dt-section-name">{t('byKindTitle')}</span>
+        <span style={{ marginLeft: 'auto' }}>{more({ page: 'execution' })}</span></h2>
+      <div className="dt-tile-body">
+        <div className="dt-kinds">
+          {lifetime.kinds.map(kind => <div className="dt-kind" key={kind.kind}>
+            <span className="dt-kind-label">{t(`taskKind.${kind.kind}`)}</span>
+            <span className="dt-kind-value">{kind.tickets}</span>
+            <span className="dt-kind-track" data-empty={kind.ratio === 0 || undefined} aria-hidden="true">
+              <span className="dt-kind-fill" style={{ width: `${kind.ratio}%` }} /></span>
+          </div>)}
+        </div>
+      </div>
+    </section>}
     {data.problems.length > 0 && <Section title={t('problems')} count={data.problems.length}>
       <ul className="dt-list dt-cards">{data.problems.map((problem, index) => <ProblemLine key={index} problem={problem}
         onChanged={reload} />)}</ul>
