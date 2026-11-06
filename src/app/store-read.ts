@@ -73,6 +73,19 @@ export function storeReads(db: DatabaseSync) {
   droppedReplies: (limit = 20): Dropped[] =>
     values('SELECT value FROM outbox WHERE dropped IS NOT NULL ORDER BY dropped DESC LIMIT ?', limit),
   droppedSince: (since: string): number => Number(db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE dropped >= ?').get(since)?.n ?? 0),
+  /**
+   * The messages a Ticket wrote back, oldest first, with the reference each Channel returned.
+   *
+   * Ordered by `rowid` rather than by any stored timestamp, because that is the order they were queued in, which is the
+   * order a conversation sees them in; a message written again with a newer version keeps its own place by being recorded
+   * anew.
+   */
+  explainParts: (ticketId: string): Receipt[] =>
+    values("SELECT value FROM outbox WHERE json_extract(value, '$.ticketId') = ? ORDER BY rowid", ticketId),
+  /** The Decisions that named a Trigger, newest first: the fallback when a Ticket's own Decision is not in the store. */
+  decisionsOfTrigger: (triggerId: string, limit = 20): Decision[] =>
+    values("SELECT value FROM decision WHERE EXISTS (SELECT 1 FROM json_each(json_extract(decision.value, '$.triggerIds')) WHERE value = ?) ORDER BY rowid DESC LIMIT ?",
+      triggerId, limit),
   subscribedThreads: (source?: string): Thread[] => source
     ? values('SELECT value FROM thread WHERE subscribed = ? ORDER BY rowid', source)
     // Force the partial index so SQLite does not scan the entire table in rowid order.

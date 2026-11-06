@@ -249,6 +249,17 @@ export interface Assignment {
    * into a step before, the worker read.
    */
   idleAt?: string
+  /**
+   * What this Assignment's own launches consumed, taken as the difference between its worker Session's running total at
+   * the start of a launch and that total when the launch ended.
+   *
+   * Only the worker is counted. The main Session's assessments and the direct fallback judgement are model calls outside
+   * it and are not in these numbers, and no price is attached to them (see `docs/003-execution.md`).
+   *
+   * Absent means nobody measured it — the host has no usage projection, or the Session was replaced mid-launch. It never
+   * means zero.
+   */
+  tokens?: { uncachedInput: number; output: number; cacheRead: number; cacheWrite: number }
 }
 
 /**

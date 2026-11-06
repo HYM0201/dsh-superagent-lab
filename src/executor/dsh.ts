@@ -20,6 +20,7 @@ import { executionRoot, ticketDirectory, type Variable } from '../app/execution-
 import type { Sessions } from '../app/sessions.ts'
 import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
+import { readTokens, tokensDelta, type Reading } from '../app/tokens.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
@@ -345,6 +346,14 @@ export class DshExecutor implements Executor {
   private readonly left = new Map<string, { jobs: Set<string>; collect: AbortController }>()
   /** When a person's message typed into a worker's Session last started a turn, by ticket. */
   private readonly personal = new Map<string, string>()
+  /**
+   * Each running Assignment's worker Session total taken at the start of its launch, by `assignment.id`, so what a launch
+   * cost is read as the difference rather than as the Session's running total.
+   *
+   * Kept in memory on purpose: a baseline only means anything for a living launch, and one a restart interrupts ends as
+   * `hostRestarted` with no cost measured at all rather than a cost attributed to the wrong launch.
+   */
+  private readonly baselines = new Map<string, Reading>()
   /** The timers of workers that go on after a passing failure, which dispose clears. */
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   /** Registers the `launch` and `delivery` effect handlers; both are held (concurrency limit 0) while processing is paused. */
@@ -398,6 +407,40 @@ export class DshExecutor implements Executor {
       const assignment = ticket?.assignments.find(item => item.id === assignmentId)
       if (!ticket || !assignment) return
       assignment.model = { provider: choice.model.provider, model: choice.model.model, source: choice.source }
+      this.host.store.tickets.save(ticket)
+    })
+  }
+  /** Reads the worker Session's running token total and holds it as this Assignment's baseline; nothing is stored, as a baseline only means anything for a living launch. */
+  private baseline(assignmentId: string, agent: Agent): void {
+    const reading = readTokens(this.host.context, agent.session)
+    if (reading) this.baselines.set(assignmentId, reading)
+    else this.baselines.delete(assignmentId)
+  }
+  /**
+   * Stores what this Assignment's launches consumed, as the difference between the worker Session's running total now and
+   * the baseline its launch took.
+   *
+   * The value is overwritten on every turn end rather than added up: the projection is a running total, so the difference
+   * against the one baseline grows by each turn and already includes the turns before it. A Session rebuilt from nothing
+   * makes that difference negative, which is not a cost; the baseline moves to the new total and the number measured so far
+   * is kept.
+   *
+   * This sits in the Executor rather than the Engine because it is the Executor's own observation of its worker, not part
+   * of what an Assignment does; see `docs/010-decisions.md`.
+   */
+  private recordTokens(ticketId: string, assignmentId: string, agent: Agent | undefined): void {
+    const baseline = this.baselines.get(assignmentId)
+    if (!baseline) return
+    const reading = readTokens(this.host.context, agent?.session)
+    if (!reading) return
+    const { replaced, ...measured } = tokensDelta(reading, baseline)
+    if (replaced) this.baselines.set(assignmentId, reading)
+    this.host.store.atomic(() => {
+      const ticket = this.host.store.tickets.get(ticketId)
+      const assignment = ticket?.assignments.find(item => item.id === assignmentId)
+      if (!ticket || !assignment) return
+      // A replaced Session measured nothing this time; keeping what was measured before beats writing zero over it.
+      if (!replaced) assignment.tokens = measured
       this.host.store.tickets.save(ticket)
     })
   }
@@ -552,6 +595,10 @@ export class DshExecutor implements Executor {
       // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
       this.stopWork(ticket.id, reason)
       this.left.get(ticket.id)?.collect.abort(); this.left.delete(ticket.id); this.personal.delete(ticket.id)
+      // A last turn's cost is read before the baseline goes: the Assignment has ended, so this is the only moment its
+      // worker's total can still be told apart. A Ticket's ending stop therefore still records its final turn.
+      this.recordTokens(ticket.id, assignment.id, this.host.context.agents.get(sessionId as SessionId))
+      this.baselines.delete(assignment.id)
     })
   }
   /** Stop what a ticket's worker runs in the background (see `stopBackground`). */
@@ -686,6 +733,9 @@ export class DshExecutor implements Executor {
     // Recorded before the Session exists, so a launch that fails later still tells a person which model it was aiming at.
     this.recordModel(ticket.id, assignment.id, route)
     const agent = await this.host.sessions.ensure(sessionId, workspace, title, 'worker', route.model)
+    // Taken before the first message goes in: the Session's total already covers every earlier turn, and this launch's
+    // share is what the total grows by from here.
+    this.baseline(assignment.id, agent)
     if (!current()) return
     // The background work of the Assignment this one replaces stops first, so its end does not clear this one's message.
     await this.stopped(ticket.id)
@@ -772,6 +822,9 @@ export class DshExecutor implements Executor {
     for (const dispose of this.disposers.splice(0)) dispose()
     for (const timer of this.timers) clearTimeout(timer)
     this.timers.clear()
+    // A baseline means nothing once the Executor that took it is gone: a launch it was for has ended as `hostRestarted`
+    // with no cost measured, and the next launch takes its own.
+    this.baselines.clear()
   }
   /**
    * Reconciles running and pending assignments across open tickets after a host restart: notifies Engine of interrupted
@@ -894,6 +947,7 @@ export class DshExecutor implements Executor {
     // The worker read what reached it before a turn that ended: one it handed off with, or one whose background work ended.
     if (handedOff(before) && !(report && person && person > report.at)) {
       this.host.engine.turnEnded(ticket.id, idle.id)
+      this.recordTokens(ticket.id, idle.id, agent)
       this.handOff(ticket.id, agent)
       return
     }
@@ -911,6 +965,8 @@ export class DshExecutor implements Executor {
     const current = live()
     if (this.host.closing() || look.signal.aborted || (!quiet && !limit.signal.aborted) || !current || this.resuming.has(idle.id)) return
     if (quiet) this.host.engine.turnEnded(ticket.id, idle.id)
+    // Read after the turn ended either way: a turn its background work outlived still spent what it spent.
+    this.recordTokens(ticket.id, idle.id, agent)
     let stopped = ''
     if (!quiet) {
       // Its shell jobs that ran past the limit are killed, which it is told at its next turn; its subagents, whose stop would

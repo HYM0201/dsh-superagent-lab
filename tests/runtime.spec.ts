@@ -1191,7 +1191,7 @@ it('credits each human reviewer once in the default delivery requirements on eve
 it('shows a failed reply as a problem with its attempts, an error of the reply effects after three, until it is withdrawn', async () => {
   const { trigger } = await acceptedTicket()
   vi.spyOn(Commands.prototype, 'lark').mockRejectedValue(new Error('internal error (2200)'))
-  runtime.outbox.send({ id: 'stuck', channel: trigger.channel!, text: '已合并。', kind: 'notice' })
+  runtime.outbox.send({ id: 'stuck', channel: trigger.channel!, text: '已合并。', kind: 'notice', version: 1 })
   const outgoing = () => overviewOf(runtime).problems.filter(problem => problem.kind === 'outgoing')
   const at = async (ms: number) => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
@@ -1213,7 +1213,7 @@ it('shows a failed reply as a problem with its attempts, an error of the reply e
 describe('the order of a Ticket\'s messages to one conversation', () => {
   const sent: string[] = []
   const refused = new Set<string>()
-  const message = (id: string, ticketId: string, channel = feishuChannel(CHAT, 'om_1')) => ({ id, channel, text: id, kind: 'reply' as const, ticketId })
+  const message = (id: string, ticketId: string, channel = feishuChannel(CHAT, 'om_1')) => ({ id, channel, text: id, kind: 'reply' as const, version: 1, ticketId })
   const at = async (ms: number) => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
     try { await runtime.sendReplies() } finally { vi.useRealTimers() }
@@ -1224,7 +1224,7 @@ describe('the order of a Ticket\'s messages to one conversation', () => {
     vi.spyOn(runtime.sources, 'send').mockImplementation(async message => {
       if (refused.has(message.id)) throw new Error('internal error (2200)')
       sent.push(message.id)
-      return 'sent'
+      return { status: 'sent' as const }
     })
   })
   it('sends a Ticket\'s later result after its acknowledgement that failed once, and holds no other Ticket\'s message in the chat', async () => {
@@ -1257,10 +1257,10 @@ describe('the order of a Ticket\'s messages to one conversation', () => {
 
 it('keeps the receipt of a message withdrawn while it went out, so its id is not queued again', async () => {
   const { trigger } = await acceptedTicket()
-  vi.spyOn(runtime.sources, 'send').mockImplementation(async message => { runtime.outbox.withdraw(message.id); return 'sent' })
-  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Done', kind: 'reply' })
+  vi.spyOn(runtime.sources, 'send').mockImplementation(async message => { runtime.outbox.withdraw(message.id); return { status: 'sent' as const } })
+  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Done', kind: 'reply', version: 1 })
   await runtime.sendReplies()
-  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Again', kind: 'reply' })
+  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Again', kind: 'reply', version: 1 })
   expect([runtime.store.receipts.get('raced'), runtime.effects.pending('reply')]).toEqual([expect.objectContaining({ text: 'Done', status: 'sent' }), false])
 })
 
@@ -1321,7 +1321,7 @@ it('rereads a Source\'s display names on request, reports the new ones and keeps
 it('drops a message only when its conversation is gone or not listened to, newest drop first, and keeps it while its Source is off', async () => {
   const channel = feishu('7', 'x').channel!
   // Messages of no Ticket keep no order, so none waits behind another.
-  const queue = (id: string, address: Record<string, string>) => { runtime.outbox.send({ id, channel: { ...channel, address }, text: '已合并。', kind: 'notice' }) }
+  const queue = (id: string, address: Record<string, string>) => { runtime.outbox.send({ id, channel: { ...channel, address }, text: '已合并。', kind: 'notice', version: 1 }) }
   queue('gone-reply', channel.address)
   queue('failing-reply', { ...channel.address, messageId: 'om_8' })
   vi.mocked(Commands.prototype.lark).mockImplementation(async args => {
@@ -1887,3 +1887,41 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
     expect(cards).toHaveLength(1)
     expect(cards[0]!.mode).toBe('queue')
   })
+
+
+
+it('records what one launch spent as the difference its worker Session made, and rewrites it rather than adding it up', async () => {
+  // DSH folds every turn of a Session into one running total. What a launch cost is that total now minus the total its
+  // launch started from, so reading it again after another turn must replace the number rather than add to it: the
+  // difference against one baseline already includes every earlier turn of that launch.
+  let totals = { uncachedInputTokens: 100, outputTokens: 10, cacheReadTokens: 300, cacheWriteTokens: 5 }
+  ;(runtime as unknown as { ctx: Context }).ctx.reflect.provide('sessionProjections',
+    { stateOf: (_session: unknown, key: string) => key === 'tokenUsage' ? { totals: { ...totals }, last: null } : undefined })
+  const { ticket, sessionId } = await acceptedTicket()
+  await runtime.idle()
+  // The launch took its baseline at 415 tokens in total; the turn then spends 1 180 more across four buckets.
+  totals = { uncachedInputTokens: 800, outputTokens: 130, cacheReadTokens: 900, cacheWriteTokens: 20 }
+  const agent = agents.get(sessionId)! as { status: string }
+  agent.status = 'idle'
+  ;(runtime as unknown as { ctx: Context }).ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  await runtime.idle()
+  expect(runtime.store.tickets.get(ticket.id)!.assignments.at(-1)!.tokens)
+    .toEqual({ uncachedInput: 700, output: 120, cacheRead: 600, cacheWrite: 15 })
+  // The Session goes on: the same difference, read again after another turn, must not double.
+  totals = { uncachedInputTokens: 1_200, outputTokens: 190, cacheReadTokens: 1_500, cacheWriteTokens: 35 }
+  ;(runtime as unknown as { ctx: Context }).ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  await runtime.idle()
+  expect(runtime.store.tickets.get(ticket.id)!.assignments.at(-1)!.tokens)
+    .toEqual({ uncachedInput: 1_100, output: 180, cacheRead: 1_200, cacheWrite: 30 })
+})
+
+it('leaves an Assignment without tokens when the host has no usage projection, rather than calling it free', async () => {
+  const { ticket, sessionId } = await acceptedTicket()
+  await runtime.idle()
+  const agent = agents.get(sessionId)! as { status: string }
+  agent.status = 'idle'
+  ;(runtime as unknown as { ctx: Context }).ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  await runtime.idle()
+  // Absent, not zero: a deployment that cannot read the total has measured nothing, and a zero would claim otherwise.
+  expect(runtime.store.tickets.get(ticket.id)!.assignments.at(-1)).not.toHaveProperty('tokens')
+})
