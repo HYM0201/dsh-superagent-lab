@@ -11,7 +11,6 @@
  * priority: the fallback runs only after the card has been delivered and nothing came back.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { Candidate } from '../core/index.ts'
 import { AssessmentSchema } from './assessment.ts'
 import { promptFile } from './skill-files.ts'
@@ -111,12 +110,20 @@ export async function askAssessment(
  */
 export function assessModelFn(ctx: Context, route: AssessRoute): (prompt: string, signal: AbortSignal) => Promise<string> {
   return async (prompt, signal) => {
-    const config = await ctx.llm.resolveCallConfig({ provider: route.provider, model: route.model,
-      ...(route.reasoningEffort ? { reasoningEffort: ReasoningEffortId(route.reasoningEffort) } : {}) }, signal)
+    // The reasoning effort is deliberately not asked for. A judgement is one small JSON object, and a model told to
+    // think spends the answer's whole `maxTokens` budget on thinking: the stream then carries no `text-delta` at all,
+    // which reads downstream as "the call returned no text" after minutes of waiting. Measured, every judgement failed
+    // this way on a provider that answers in seconds when asked for the object alone, and the same budget broke planning.
+    const config = await ctx.llm.resolveCallConfig({ provider: route.provider, model: route.model }, signal)
     let text = ''
-    for await (const chunk of ctx.llm.stream({ provider: config.provider, model: config.model,
-      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}), maxTokens: ASSESS_MAX_TOKENS,
+    // What the stream actually carried, so a call with no answer says why rather than only that it had none.
+    const seen = new Map<string, number>()
+    // What the provider resolved to on its own, which is what a failed call must report: the effort is not asked for
+    // here, so anything the provider adds is the provider's choice and the first thing to suspect.
+    const effort = config.reasoningEffort as string | undefined
+    for await (const chunk of ctx.llm.stream({ provider: config.provider, model: config.model, maxTokens: ASSESS_MAX_TOKENS,
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], signal })) {
+      seen.set(chunk.type, (seen.get(chunk.type) ?? 0) + 1)
       if (chunk.type === 'text-delta') text += chunk.text
       else if (chunk.type === 'finish') {
         const reason = chunk.reason as { kind?: string } | undefined
@@ -124,7 +131,10 @@ export function assessModelFn(ctx: Context, route: AssessRoute): (prompt: string
         if (reason?.kind === 'error' || reason?.kind === 'aborted') throw new Error(`The assessment call finished without an answer: ${String(reason.kind)}`)
       }
     }
-    if (!text.trim()) throw new Error('The assessment call returned no text')
+    if (!text.trim()) {
+      const carried = [...seen].map(([kind, count]) => `${kind} x${count}`).join(', ') || 'nothing'
+      throw new Error(`The assessment call returned no text (the stream carried ${carried}${effort ? `, effort ${effort}` : ''})`)
+    }
     return text
   }
 }

@@ -457,6 +457,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/commands.spec.ts` | CLI calls as the deployment's accounts, the Channels' answers, and repository-scoped GitHub calls |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
+| `tests/judge-call.spec.ts` | The judgement call sends the object request with no reasoning effort, since a budget spent thinking leaves no text, and a stream with none says what it carried |
 | `tests/assess-model.spec.ts` | The fallback judgement: the prompt names every enabled rule and the message, and an answer inside a fence or wrapped in a sentence is still read as the assessment it is |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, when it lets go, and the fallback that decides an Eval its Session never answered |
 | `tests/background.spec.ts` | Waiting for a worker's shell jobs and subagents: an end that woke it, and a host that stops |

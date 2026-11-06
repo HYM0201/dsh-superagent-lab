@@ -6,7 +6,6 @@
  * differently: an assessment is retried when the shape is wrong, a plan also when the graph is impossible.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { promptFile } from './skill-files.ts'
 import { parsePlanDraft, type PlanDraft } from '../core/plan-schema.ts'
 
@@ -75,19 +74,23 @@ export function planModelFn(ctx: Context, route: PlanRoute): Ask {
       {
         provider: route.provider,
         model: route.model,
-        ...(route.reasoningEffort ? { reasoningEffort: ReasoningEffortId(route.reasoningEffort) } : {}),
       },
       signal,
     )
     let text = ''
+    // What the stream actually carried, so a call with no answer says why rather than only that it had none.
+    const seen = new Map<string, number>()
     for await (const chunk of ctx.llm.stream({
       provider: config.provider,
       model: config.model,
-      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+      // The reasoning effort is deliberately not asked for: a plan is one JSON object, and a model told to think spends
+      // the whole `maxTokens` budget on thinking with no `text-delta` at all. Measured, that read downstream as "the
+      // planning call returned no text" and dropped an accepted request.
       maxTokens: PLAN_MAX_TOKENS,
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
       signal,
     })) {
+      seen.set(chunk.type, (seen.get(chunk.type) ?? 0) + 1)
       if (chunk.type === 'text-delta') text += chunk.text
       else if (chunk.type === 'finish') {
         const reason = chunk.reason as { kind?: string } | undefined
@@ -97,7 +100,10 @@ export function planModelFn(ctx: Context, route: PlanRoute): Ask {
         }
       }
     }
-    if (!text.trim()) throw new Error('The planning call returned no text')
+    if (!text.trim()) {
+      const carried = [...seen].map(([kind, count]) => `${kind} x${count}`).join(', ') || 'nothing'
+      throw new Error(`The planning call returned no text (the stream carried ${carried})`)
+    }
     return text
   }
 }
