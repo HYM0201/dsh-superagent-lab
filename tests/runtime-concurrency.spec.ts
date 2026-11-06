@@ -215,6 +215,36 @@ it('lets a worker go on after a passing provider failure, three times, before it
   fail(busy)
   await vi.waitFor(() => expect(latestAssignment(ticket())?.report).toMatchObject({ state: 'failed', summary: expect.stringContaining('Service Unavailable') }))
 })
+
+// A provider that refuses ends the turn with an error rather than raising one: no `agent/error` fires, and the worker
+// simply goes idle. Treating that as a turn that ended as turns do is what let a refused worker hold a slot for the
+// twenty minutes a plan item's timeout takes.
+const turnEnded = (seq: number, reason: unknown) => ({ type: 'turn/end', seq, time: Date.now(), data: { turn: 1, reason } } as never)
+it('fails a ticket when its turn ends reporting an error, rather than waiting out a timeout', async () => {
+  const one = await h.acceptedTicket(feishu('1', '@bot 修一'))
+  const agent = h.agents.get(one.sessionId)!
+  const ticket = () => h.runtime.store.tickets.get(one.ticket.id)!
+  h.ctx.emit('session/event', { id: agent.id } as never, turnEnded(90, { kind: 'error', error: { message: 'The request was refused', code: 'REFUSED' } }))
+  agent.status = 'idle'
+  h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
+  await vi.waitFor(() => expect(latestAssignment(ticket())?.report)
+    .toMatchObject({ state: 'failed', summary: expect.stringContaining('The request was refused') }))
+})
+it('treats a turn that ended out of quota as a passing failure, telling the worker instead of failing at once', async () => {
+  const one = await h.acceptedTicket(feishu('1', '@bot 修一'))
+  const agent = h.agents.get(one.sessionId)!
+  const ticket = () => h.runtime.store.tickets.get(one.ticket.id)!
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    h.ctx.emit('session/event', { id: agent.id } as never, turnEnded(91, { kind: 'error', error: { message: '429: Allocated quota exceeded', code: 'QUOTA' } }))
+    agent.status = 'idle'
+    h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(h.deliveries.mock.calls.map(([call]) => call).filter(call => call.sessionId === one.sessionId).at(-1)!.text)
+      .toContain('Your last turn failed for a passing reason')
+    expect(latestAssignment(ticket())?.report).toBeUndefined()
+  } finally { vi.useRealTimers() }
+})
 describe('a worker that goes on after a passing failure', () => {
   const busy = () => Object.assign(new Error('Service Unavailable'), { status: 503 })
   const told = (sessionId: string) => h.deliveries.mock.calls.map(([call]) => call)

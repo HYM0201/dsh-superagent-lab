@@ -154,6 +154,26 @@ export function transient(error: unknown): boolean {
   const text = error instanceof Error ? `${error.name} ${error.message} ${String((error as { code?: unknown }).code ?? '')}` : String(error)
   return PASSING.test(text)
 }
+/** True when a value is a plain record, which a provider's failure arrives as rather than as an `Error`. */
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+/**
+ * The failure a turn ended reporting, or undefined when it ended as turns do.
+ *
+ * A provider that refuses a request ends the turn with `reason.kind === 'error'` and the failure in `reason.error`. The
+ * `agent/error` event does not fire for that, so this is the only place the refusal is visible: a Turn that ended this
+ * way looks exactly like a Turn that ended with a report, which is how a refused worker holds its slot until a timeout.
+ */
+const turnEndError = (data: unknown): Error | undefined => {
+  const reason = asRecord(asRecord(data)?.reason)
+  if (reason?.kind !== 'error') return undefined
+  const failure = asRecord(reason.error) ?? {}
+  const message = typeof failure.message === 'string' && failure.message.trim() ? failure.message : 'The turn ended with an error and said nothing more'
+  const error = new Error(message) as Error & { status?: number; code?: string }
+  if (typeof failure.status === 'number') error.status = failure.status
+  if (typeof failure.code === 'string') error.code = failure.code
+  return error
+}
 /** Appends a stable 12-character ticket ID suffix to a validated English worktree name. */
 const ticketWorktreeName = (name: string, id: string): string => `${WorktreeNameSchema.parse(name)}-${id.slice(0, 12)}`
 /** Host dependencies used by `DshExecutor`. */
@@ -333,6 +353,8 @@ export class DshExecutor implements Executor {
   private readonly transient = new Map<string, number>()
   /** How many tries a key had already spent when it gave up, so the failure report can say so. */
   private readonly attempts = new Map<string, number>()
+  /** The failure each worker Session's last turn ended reporting, by Session ID, read when that worker goes idle. */
+  private readonly turnErrors = new Map<string, Error>()
   /** Assignment IDs currently waiting on a transient-failure backoff timer before resuming their worker turn. */
   private readonly resuming = new Set<string>()
   /**
@@ -585,6 +607,8 @@ export class DshExecutor implements Executor {
    */
   stop(ticket: Ticket, assignment: Assignment, reason: string): void {
     this.transient.delete(assignment.id); this.transient.delete(`launch:${assignment.id}`)
+    // A refusal recorded for a Session whose Assignment a person stopped is not a failure to report.
+    this.turnErrors.delete(sessionOf(ticket.id, assignment))
     const report = assignment.report
     const busy = !!assignment.deliveredAt && !!report && assignment.deliveredAt >= report.at
     const ownTurn = (report?.state === 'ready' || report?.state === 'dropped') && !busy
@@ -801,7 +825,17 @@ export class DshExecutor implements Executor {
     // history: a step that claimed it may be cancelled or fail before, which drops it.
     this.disposers.push(ctx.on('session/event', (session, event) => {
       const ticketId = ticketOfSession(session.id)
-      if (event.type !== 'user/message' || ticketId === undefined || event.data.source.kind !== 'dsh-superagent' || this.host.closing()) return
+      if (ticketId === undefined || this.host.closing()) return
+      // A turn that ended reporting an error looks like a turn that ended with a report: no `agent/error` fires for it.
+      // The failure is kept, keyed by Session, and acted on when that worker goes idle, which is the one place that
+      // decides what the end of a turn means. Without this a provider that refuses holds a worker slot until a timeout.
+      if (event.type === 'turn/end') {
+        const failure = turnEndError(event.data as unknown)
+        if (failure) this.turnErrors.set(session.id, failure)
+        else this.turnErrors.delete(session.id)
+        return
+      }
+      if (event.type !== 'user/message' || event.data.source.kind !== 'dsh-superagent') return
       const message = event.data
       void this.background(Promise.resolve().then(() => {
         const read = this.host.store.tickets.get(ticketId)?.inputs.filter(input => input.kind === 'trigger' && !input.readAt
@@ -825,6 +859,7 @@ export class DshExecutor implements Executor {
     // A baseline means nothing once the Executor that took it is gone: a launch it was for has ended as `hostRestarted`
     // with no cost measured, and the next launch takes its own.
     this.baselines.clear()
+    this.turnErrors.clear()
   }
   /**
    * Reconciles running and pending assignments across open tickets after a host restart: notifies Engine of interrupted
@@ -926,6 +961,17 @@ export class DshExecutor implements Executor {
     await agent.whenIdle()
     // A turn that failed for a passing reason goes on after its backoff, which is no end of the turn.
     if (this.resuming.has(idle.id) || agent.status !== 'idle') return
+    // A turn that ended reporting an error: the provider said why, so a person is told now rather than when a plan
+    // item's timeout expires, and a passing reason is retried exactly as one thrown at the worker would be. This runs
+    // before the transient count is cleared, because a refused turn is not a turn that ended as turns do.
+    const endedIn = sessionOf(ticket.id, idle)
+    const refusal = this.turnErrors.get(endedIn)
+    if (refusal !== undefined) {
+      this.turnErrors.delete(endedIn)
+      if (this.retries(idle.id, refusal)) { this.resumeAfter(ticket.id, idle.id, refusal); return }
+      this.failed(ticket.id, String(refusal), this.attempts.get(idle.id) ?? 0)
+      return
+    }
     // A turn that ended as turns do starts the count of passing failures again.
     this.transient.delete(idle.id)
     // The ticket while the Assignment that went idle runs it.
