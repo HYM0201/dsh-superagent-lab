@@ -461,7 +461,7 @@ PowerShell 对 `(`、`'`、`:` 的处理让 commandlet 把片段当成路径参�
 
 §38 记的是现象：工单在跑时，宿主自己的 `process.env` 被换成了 worker 环境，操作者的 `git commit` 和 `gh` 都跟着变。当时的修法是只改测试（断言「我设的那个值不在了」而不是「世界上没有」），把病根留着。这一轮动了病根，结论和最初的计划完全不同。
 
-**为什么原计划不成立**：`D:dshesourcesappdsh
+**为什么原计划不成立**：`D:dshesourcesappdsh
 ode_modules@deepseek-aidsh-shell-envlibindex.js` 只提供 `DSH_*` 命名空间，`register({ name, variables, resolve })` 的 key 必须以 `DSH_` 开头且不能占用 `DSH_HOME/DSH_SHELL/DSH_SESSION_ID/DSH_PROFILE/DSH_PROFILE_DIR`（第 64-66 行），承载不了 `PATH` 或 `GIT_CONFIG_GLOBAL`；`dsh-tool-pwsh` 的 `execute` 只把 `dshEnv: ctx.shellEnv.collect(exec)` 放进 request（`lib/index.js:642`），不带 `env`；`dsh-pwsh-local` 真正 spawn 时是 `env: { ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv }`（`lib/index.js:223-226`），底座来自 `dsh-subprocess` 的 `scrubbedParentEnv()`（`lib/index.js:50-56`，取 `process.env` 去掉 `/KEY|PASSWORD|SECRET|TOKEN/i` 与 `DSH_*`）。也就是说：一个宿主里的所有会话共用一个 `process.env`，子进程继承它，「把 worker 环境只给 worker」在环境变量这一层做不到。`PATH` 尤其必须共享——没有 per-session 通道。
 
 **改成的做法**：让 `git` 也有 shim，由 shim 按 `DSH_SESSION_ID` 决定要不要注入隔离配置。worker 会话 id 是确定的 `worker-<ticketId>`（`src/executor/dsh.ts` 的 `workerSessionId`），所以 shim 里一句 `if /I "!DSH_SESSION_ID:~0,7!"=="worker-" (` 就够；POSIX 侧是 `case "${DSH_SESSION_ID:-}" in worker-*)`。宿主环境只保留共用部分（`hostVariables`，即清空 `GH_TOKEN/GIT_LOCATION/GIT_AUTHOR_*` 这些屏障项），隔离配置改由 `workerShellVariables` 交给 shim。
@@ -713,3 +713,22 @@ dsh 通道的投递 key 用 `${id}#v${version}`。把 `add` 退回 `INSERT OR IG
 顺带记一条同一个坑的第二处：`src/sources/github-channel.ts` 发评论时还是 `-f body=...`，正文里的换行会被 `cmd /s /c`
 截断，marker 一起被吃掉，于是幂等扫描永远找不到自己那条，同一条评论连发两次。§46 当时只修了 `src/app/github-write.ts`，
 通道这处漏了。现在正文一律走 `--input <file>`，新用例直接断言「没有任何一个参数字符串含换行」。
+
+## 55. plan 拆成多个 subtask 时，prepare 的 `-B` 会把前一个 subtask 的 commit 抹掉
+
+一张工单在 plan 模式下跑多项，每一项都以同一个 `DSH_SUPERAGENT_DIR` 调用一次 prepare。prepare 里的
+`worktree add -f -B` 强制重置分支，所以第二项开始时，分支被退回 base，第一项已经提交的内容回到未跟踪状态。
+实测 2026-11-09 那单一共两项：`1ad399e Add smoke.txt ...` 出现过，第二项开始后消失，最终 `git status`
+只剩 `?? smoke.txt`。
+
+**这不是 bug，是取舍没写下来**：`-B` 加上 rmdir 与再 prune，换来的是「任何一次重跑都给一个干净的 base」，
+代价是「多项之间不累积」。对「一次请求 = 一条指令」的单步任务是正确行为——第二项从 base 重来，
+和第一项没做过的效果相同，恰好是想要的。
+
+**用的时候避开**：需要多项累积的活（先建目录、再在其中写文件、再改权限）不要交给 plan 模式，
+写成**一条**工单的指令里的连续几步，由同一个 worker 依次做。真有跨多项累积的需求，再改 `-B`，
+判据是：prepare 前用 `git rev-parse --verify refs/heads/agent/<name>` 判断分支已存在，存在就走不带 `-b`
+的 add，不存在才建。改完必须补一条反向用例——同一目录连续两次 prepare，第二次要能看到第一次的 commit。
+
+连带一条：`report.json` 的 `changedFiles` 是 worker 的自述。它写 `skipped: []` 不代表一定没跳过，
+只代表 worker 认为没跳（§40 同源）。
